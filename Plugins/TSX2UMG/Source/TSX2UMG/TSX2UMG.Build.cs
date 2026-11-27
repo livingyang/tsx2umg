@@ -30,6 +30,8 @@ public class TSX2UMG : ModuleRules
 			"BlueprintGraph",
 			"Json",
 			"JsonUtilities",
+			"RenderCore",
+			
 			"Projects"
 		});
 
@@ -39,3 +41,4 @@ public class TSX2UMG : ModuleRules
 		}
 	}
 }
+

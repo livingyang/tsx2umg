@@ -573,11 +573,11 @@ PuertsWebDemo/Plugins/TSX2UMG/  # 编辑器插件（只有编辑器模块，无 
 
 | 文件 | 作用 |
 |---|---|
-| `TSX2UMG.uplugin` | `Type: Editor`、`PostEngineInit`，**不含 `EngineVersion`** |
+| `TSX2UMG.uplugin` | `Type: Editor`、`LoadingPhase: Default`（**不是** `PostEngineInit`，实测阶段见 §10.5）、**不含 `EngineVersion`** |
 | `TSX2UMG.Build.cs` | 只声明必要模块依赖（`UMG` / `UMGEditor` / `UnrealEd` / `AssetTools` / `Json` …） |
 | `Public/TSX2UMGCompat.h`、`Public/TSX2UMGRunner.h` | 语义接口声明（CreateAsset / AddWidget / SetSlot / MarkVariable / CommitAndSave） |
-| `Private/TSX2UMGCompat.inl` | 只实现 5.7 这一支；其它版本 `#error "TSX2UMG: engine version not yet adapted"` |
-| `Private/TSX2UMGBuilder.cpp` | IR → 控件树，五类控件（Canvas/Image/Text/Button/VBox） |
+| `Private/TSX2UMGCompat.cpp` | 唯一允许 `UE_VERSION_*` 的文件；只实现 5.7 这一支，其它版本 `#error "TSX2UMG: engine version not yet adapted"` |
+| `Private/TSX2UMGBuilder.cpp` | IR → 控件树，九类控件（Canvas/Image/Text/Button/VBox/HBox/Overlay/SizeBox/Spacer） |
 | `Private/TSX2UMGCommandlet.cpp` | `-run=TSX2UMG -Ir= -Out= -Report=`，解析参数、返回退出码 |
 | `build/umg/smoke.json` | 手写的最小 IR（不依赖 Node 侧） |
 
@@ -593,6 +593,66 @@ M0 验收：一条命令行产出一个能在编辑器里打开、能 `CreateWid
 | `tsx2umg/`（Node） | `h()` + JSX 类型层、IR 生成、`check`、`dev` 预览器、`new/bake/shot/verify` CLI |
 
 M1 验收：§10.3 的 golden page 在 Web 与 UMG 双渲染通过四级阈值；`umg ↔ web` 近似 0。
+
+### 10.5 落地记录：M0 / 资产导入已实测通过（2026-11-28）
+
+这一节只记录**跑出来的事实**，给后续版本适配和回归用；上文的规划若与此冲突，以本节为准。
+
+**链路（M0，纯 5.7 实测）**
+
+```
+UnrealEditor-Cmd.exe PuertsWebDemo.uproject -run=TSX2UMG -unattended -nosplash -nopause \
+  -Ir=build/umg/smoke.json -Assets=build/umg/assets.json \
+  -Out=/Game/Generated/UI -Report=build/umg/bake-report.json
+```
+
+| 项 | 结果 |
+|---|---|
+| 冒烟 IR（8 控件 / 2 变量） | `Content/Generated/UI/WBP_MainMenu.uasset`，35 KB，`exit 0`，419 ms |
+| 二次烘焙（幂等） | 同尺寸重写，`exit 0`，354 ms，无报错 |
+| 资产导入（`T_Bg` PNG 256×256） | `Content/Generated/UI/MainMenuAssets/T_Bg.uasset`，5.2 KB |
+| 资产导入（`F_Title` TTF） | `Content/Generated/UI/MainMenuAssets/F_Title.uasset`，1.0 MB（`LoadingPolicy: Inline`，数据内嵌） |
+| 资产二次运行（重导入） | `stats.assetsReimported = 2`，`exit 0`，240 ms |
+| report | `tsx2umg-report/1` 全绿；`contracts` = `Btn_Start/OnClicked`、`Btn_Quit/OnClicked` |
+
+**踩到并已绕开的坑（后面适配 5.0–5.6 / 5.9 时先看这里）**
+
+1. `ModuleRules.ModuleType` 在 5.7 **没有** `Editor` 成员：模块类型只能写在 `.uplugin` 的 `Type` 里，`Build.cs` 不写。
+2. `.uplugin` 用 `LoadingPhase: PostEngineInit` 时命令行为 `could not find the class`：commandlet 在 `PreInitPostStartupScreen()` 阶段就派发，此时模块还没加载。**必须 `Default`**。
+3. `UWidgetBlueprint::OnVariableAdded()` 在 5.7 只做的事是往 `WidgetVariableNameToGuidMap` 插一条 GUID —— 这让 map 变成非空，随后 `FWidgetBlueprintCompilerContext::ValidateAndFixUpVariableGuids()` 走"校验"分支，对**每个其它控件** `ensureAlways` 报 `Widget [X] was added but did not get a GUID`；`-unattended` 下 ensure 直接算致命错误（174 errors → compile 失败）。
+   **正确做法：一个都不调**，让 map 保持为空，编译器走"自动填充"分支，给整棵树填确定性 GUID。变量本身由 `bIsVariable` 生成，与 map 无关。
+4. `HAlign::Type` / `VAlign::Type` 这套老命名空间在 5.7 已不存在，直接用 `EHorizontalAlignment` / `EVerticalAlignment`。
+5. `KismetEditorUtilities.h` / `BlueprintEditorUtils.h` 在 5.7 都在 **`Kismet2/`** 子目录下；`AssetImportTask.h` 必须显式 include（`AssetTools.h` 里只有前向声明）。
+6. `UFontFileImportFactory`（引擎里处理 `.ttf` 的那个工厂）内部调用 `GEditor->GetEditorSubsystem<UImportSubsystem>()`，**命令行的 `GEditor` 是空的**，一走必崩；而且它是靠 `FSlateNotificationManager` 弹"未知扩展名"提示的，无 Slate 时同样崩。
+   **所以字体不走进口工厂**：直接 `NewObject<UFontFace>()` + `InitializeFromBulkData(SourceFilename, Hinting, Data, Size)` + `CacheSubFaces()`，再 `SaveLoadedAsset`。
+7. `UFontFace::InitializeFromBulkData()` 断言 `!FontFaceData->HasData()`：**已存在的字体面不能二次初始化**，重导入必须先 `DeleteAsset` 再重建（字体在生成区，WBP 随后重建，引用不会悬空）。
+8. 纹理仍可走 `AssetImportTask + UTextureFactory`（全自动、无 UI）；字体不行，见第 6 条。
+9. 蓝图编译前必须 `Blueprint->Modify()` + `FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified()`，否则层级视图与保存内容会丢子树。
+
+**当前插件文件（实际落盘）**
+
+```
+Plugins/TSX2UMG/
+  TSX2UMG.uplugin                 # Type: Editor, LoadingPhase: Default, 无 EngineVersion
+  Source/TSX2UMG/
+    TSX2UMG.Build.cs
+    Public/TSX2UMGCompat.h        # 语义接口（版本无关）
+    Public/TSX2UMGBuilder.h       # IR → 控件树
+    Public/TSX2UMGImporter.h      # 资产导入
+    Public/TSX2UMGRunner.h        # 参数 / report / 退出码
+    Private/TSX2UMGCompat.cpp     # 唯一 UE_VERSION_* 文件（5.7 实现）
+    Private/TSX2UMGBuilder.cpp
+    Private/TSX2UMGImporter.cpp
+    Private/TSX2UMGRunner.cpp
+    Private/TSX2UMGCommandlet.h/.cpp
+    Private/TSX2UMGModule.cpp
+```
+
+**下一步（按依赖顺序）**
+
+1. `TSX2UMGShot.cpp`：`FWidgetRenderer` 出 PNG，同时充当"产物可打开、可渲染"的机器化证明（channel B）。
+2. `tsx2umg/` Node 侧：`h()` + JSX 类型层 → IR，`check` / `dev` 预览器 / `bake` / `shot` / `verify`。
+3. 5.0–5.6 / 4.27 的条件编译支路（`TSX2UMGCompat.cpp` 里按 `UE_VERSION_*` 分块，其它文件零 `#if`）。
 
 ### 10.2 Agent 作者闭环（本产线的真实使用者是 Agent）
 

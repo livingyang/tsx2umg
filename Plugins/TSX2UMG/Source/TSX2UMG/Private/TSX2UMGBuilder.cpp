@@ -490,6 +490,11 @@ bool FTSX2UMGBuilder::ApplyBrush(UWidget* Widget, const TSharedPtr<FJsonObject>&
 		if (Image)
 		{
 			Image->SetBrushFromTexture(Texture, false);
+			{
+				FSlateBrush Brush = Image->GetBrush();
+				Brush.DrawAs = ESlateBrushDrawType::Image;
+				Image->SetBrush(Brush);
+			}
 		}
 		else
 		{
@@ -602,6 +607,7 @@ bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& 
 	return true;
 }
 }
+
 
 
 
