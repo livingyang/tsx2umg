@@ -482,6 +482,13 @@ export interface RenderOptions {
 	 * `shot-web` turns it off.
 	 */
 	hud?: boolean;
+	/**
+	 * Pin the stage to the top-left instead of centring it. Headless Chromium's layout viewport
+	 * can be a few pixels wider than `--window-size` (a minimum window width), and a centred
+	 * stage then lands ~6px right of x=0 while the screenshot starts at x=0 — every diff would
+	 * carry that offset. Capture mode removes the dependency on viewport arithmetic.
+	 */
+	capture?: boolean;
 }
 
 export function renderHtml(
@@ -491,6 +498,7 @@ export function renderHtml(
 	options: RenderOptions = {},
 ): string {
 	const showHud = options.hud !== false;
+	const centered = options.capture !== true;
 	const ctx: RenderContext = { assets, components };
 	const [width, height] = ir.design;
 	const body = renderEntry({ widget: ir.root }, undefined, 0, ctx);
@@ -502,7 +510,7 @@ export function renderHtml(
 <style>
   :root { color-scheme: dark; --font-family: ${DEFAULT_FONT.replace(/"/g, "'")}; }
   html, body { margin: 0; height: 100%; background: #101014; }
-  body { display: flex; align-items: center; justify-content: center; font-family: ${DEFAULT_FONT}; }
+  body { display: ${centered ? 'flex' : 'block'}; align-items: ${centered ? 'center' : 'flex-start'}; justify-content: ${centered ? 'center' : 'flex-start'}; font-family: ${DEFAULT_FONT}; }
   #stage { position: relative; width: ${width}px; height: ${height}px; overflow: hidden; background: #000; box-shadow: 0 0 0 1px #2a2a33; }
   #hud { position: fixed; left: 12px; bottom: 10px; font: 12px/1.4 ui-monospace, monospace; color: #7a7a86; }
 ${assetCss(assets)}

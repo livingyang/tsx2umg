@@ -1,5 +1,9 @@
 {
 	"pages": {
+		"4.27/anchor-probe": {
+			"mean": 0,
+			"over": 0
+		},
 		"4.27/component-host": {
 			"mean": 6.66,
 			"over": 5.19
@@ -20,6 +24,14 @@
 			"mean": 9.73,
 			"over": 8.41
 		},
+		"4.27/text-probe": {
+			"mean": 3.12,
+			"over": 1.96
+		},
+		"5.7/anchor-probe": {
+			"mean": 0,
+			"over": 0
+		},
 		"5.7/component-host": {
 			"mean": 6.66,
 			"over": 5.19
@@ -39,6 +51,10 @@
 		"5.7/stat-pair": {
 			"mean": 9.73,
 			"over": 8.41
+		},
+		"5.7/text-probe": {
+			"mean": 3.12,
+			"over": 1.96
 		}
 	},
 	"tolerance": {

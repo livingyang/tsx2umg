@@ -323,7 +323,7 @@ async function cmdShotWeb(options: Options): Promise<number> {
 	}
 	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
 	// No HUD in the captured render: it would show up as a band of difference against the UMG shot.
-	const html = renderHtml(ir, assets.map, components, { hud: false });
+	const html = renderHtml(ir, assets.map, components, { hud: false, capture: true });
 	const htmlPath = resolveOut(stringFlag(options, 'html'), `build/preview/${slug(ir.name)}.html`);
 	await mkdir(path.dirname(htmlPath), { recursive: true });
 	await writeFile(htmlPath, html, 'utf8');
@@ -388,11 +388,20 @@ async function cmdSite(options: Options): Promise<number> {	const shotsDir = res
 	return 0;
 }
 
-/** The acceptance set: what `accept` re-renders and what the baseline is recorded for. */
+/**
+ * The acceptance set: what `accept` re-renders and what the baseline is recorded for.
+ *
+ * The two probes are part of the set on purpose: `anchor-probe` is five squares at exactly known
+ * canvas rects (it measures 0.00, so any slot / DPI / render-target regression shows up as a jump,
+ * not as a slow drift), and `text-probe` is text only (it records how much of the budget is glyph
+ * rasterization, so a later text-metric change is attributable).
+ */
 const ACCEPT_PAGES: Array<{ file: string; component?: boolean }> = [
 	{ file: 'examples/controls-gallery.umg.tsx' },
 	{ file: 'examples/component-host.umg.tsx' },
 	{ file: 'examples/main-menu.umg.tsx' },
+	{ file: 'examples/anchor-probe.umg.tsx' },
+	{ file: 'examples/text-probe.umg.tsx' },
 	{ file: 'examples/components/stat-card.umg.tsx', component: true },
 	{ file: 'examples/components/stat-pair.umg.tsx', component: true },
 ];

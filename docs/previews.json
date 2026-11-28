@@ -6,6 +6,27 @@
 	"pages": [
 		{
 			"engine": "4.27",
+			"slug": "anchor-probe",
+			"title": "AnchorProbe",
+			"web": "4.27/anchor-probe/web.png",
+			"umg": "4.27/anchor-probe/umg.png",
+			"design": [
+				480,
+				270
+			],
+			"widgets": 6,
+			"component": false,
+			"metric": {
+				"width": 480,
+				"height": 270,
+				"mean": 0,
+				"over": 0,
+				"threshold": 8
+			},
+			"gaps": []
+		},
+		{
+			"engine": "4.27",
 			"slug": "component-host",
 			"title": "ComponentHost",
 			"web": "4.27/component-host/web.png",
@@ -122,6 +143,48 @@
 			"gaps": [
 				"两个 StatCard 并排，右卡进度条填充比例不同（样例数据差异，不是渲染差异）"
 			]
+		},
+		{
+			"engine": "4.27",
+			"slug": "text-probe",
+			"title": "TextProbe",
+			"web": "4.27/text-probe/web.png",
+			"umg": "4.27/text-probe/umg.png",
+			"design": [
+				480,
+				480
+			],
+			"widgets": 4,
+			"component": false,
+			"metric": {
+				"width": 480,
+				"height": 480,
+				"mean": 3.1223668981481483,
+				"over": 1.9631076388888888,
+				"threshold": 8
+			},
+			"gaps": []
+		},
+		{
+			"engine": "5.7",
+			"slug": "anchor-probe",
+			"title": "AnchorProbe",
+			"web": "5.7/anchor-probe/web.png",
+			"umg": "5.7/anchor-probe/umg.png",
+			"design": [
+				480,
+				270
+			],
+			"widgets": 6,
+			"component": false,
+			"metric": {
+				"width": 480,
+				"height": 270,
+				"mean": 0,
+				"over": 0,
+				"threshold": 8
+			},
+			"gaps": []
 		},
 		{
 			"engine": "5.7",
@@ -241,6 +304,27 @@
 			"gaps": [
 				"两个 StatCard 并排，右卡进度条填充比例不同（样例数据差异，不是渲染差异）"
 			]
+		},
+		{
+			"engine": "5.7",
+			"slug": "text-probe",
+			"title": "TextProbe",
+			"web": "5.7/text-probe/web.png",
+			"umg": "5.7/text-probe/umg.png",
+			"design": [
+				480,
+				480
+			],
+			"widgets": 4,
+			"component": false,
+			"metric": {
+				"width": 480,
+				"height": 480,
+				"mean": 3.1223524305555554,
+				"over": 1.9631076388888888,
+				"threshold": 8
+			},
+			"gaps": []
 		}
 	],
 	"docs": [

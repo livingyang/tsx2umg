@@ -925,6 +925,7 @@ build/shots/<引擎>/{web,umg}_<slug>.png  →  docs/previews/<引擎>/<slug>/{w
 - 门禁：`bun src/cli.ts accept` 逐页重出（含 `--component` 组件页）→ 重建站点 → 按 `tools/tsx2umg/accept-baseline.json` 断言 `mean` 与 `over`，留 0.6/1.2 的容差吸收跨机器噪声，超限 exit 2。`--ci` 只查已提交的 `docs/`（manifest↔文件↔viewer、每页有基线、`.nojekyll`、无外链、体积上限），跑在 `ci.yml` 里。这就回答了 §12.3 里"要不要落 `metrics.json`"：**不给人看的报告**不落文件，给人看的是站点实时值；落盘的只有断言输入（基线）。
 - 已知差异写在页内（`gaps` 字段），`docs/*.md` 会被渲染成站内页并带导航，`pruneNested` 只清理过期产物、**永不删 `docs/*.md`**。只有**成对存在**的截图会被发布（单边截图直接跳过），上一次运行留下而本次已不存在的页面目录会被清理，`docs/` 不会带死链。
 - 当前五页实测（t=8，全分辨率，4.27 / 5.7 几乎同值）：`main-menu` 1.48/255·1.31%、`component-host` 6.66·5.19%、`controls-gallery` 6.74·6.98%、`stat-card` 9.90·8.56%、`stat-pair` 9.73·8.41%（残差集中在文字抗锯齿与 `checkbox/slider/spinbox` 的引擎皮肤；4.27 与 5.7 只差在小数第二位 → 残差是 web-vs-UMG 而非引擎漂移）。位移读数 `component-host` (8,4)、`controls-gallery` (0,4)、`main-menu` (0,0)，对齐后只降约 20%，倾向缩放/留白差而非纯平移，待核对 render target 与 DPI。
+- **诊断已结案（同日补测）**：新增两个探针页进站点与门禁。`anchor-probe`（五个实心块在已知 canvas 矩形）两通道两引擎均 **0.00/0.00%**——渲染目标尺寸、DPI、根内缩都对，1 设计像素 = 1 图像像素。`text-probe`（纯文字）**3.12/255·1.96%**，逐字测量：字形位置差 0–1px，但 UMG 字形比浏览器栅格**小 2–5%**（Slate hinting vs 浏览器），不是 point/px 换算错。故页面级的 (8,4)/(0,4) 最优位移是文字边缘互蹭的副产品，不代表几何平移；同页 4.27 vs 5.7 的 UMG 图直接互比 mean 0.000–0.128，引擎维度不占分辨率。另修掉一处真实污染：headless 布局视口可能比 `--window-size` 宽几像素，预览页居中放置会让小尺寸截图整体右移 6px —— `shot-web` 现以 `capture` 模式把 stage 钉在 (0,0)。
 - `file://` 直开 `docs/index.html` 时并排/滑块正常，但差异视图会因 canvas 跨源污染拿不到像素——viewer 会给明确提示（起本地静态服务或给浏览器加 `--allow-file-access-from-files`），线上 Pages 不受影响。
 
 ---
