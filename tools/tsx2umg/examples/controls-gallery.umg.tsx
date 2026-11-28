@@ -112,7 +112,7 @@ export default definePage({
 					<checkbox name="Chk_Off" variable slot={{ padding: [0, 0, 0, 14] }}>
 						<text name="Txt_ChkOff" text="未勾选" size={24} color={TEXT} />
 					</checkbox>
-					<spinbox name="Spn_Qty" variable value={12} min={0} max={99} slot={{ padding: [0, 0, 0, 12] }} />
+					<spinbox name="Spn_Qty" variable value={12} min={0} max={99} fractionalDigits={0} slot={{ padding: [0, 0, 0, 12] }} />
 					<slider name="Sld_Qty" variable value={0.8} min={0} max={1} slot={{ padding: [0, 0, 0, 8] }} />
 				</vbox>
 			</border>
@@ -144,53 +144,71 @@ export default definePage({
 			<border name="Card_Scroll" color={CARD} padding={16} halign="left" valign="top" slot={cardSlot(5)}>
 				<vbox name="VBox_Scroll">
 					{caption('Cap_Scroll', 'ScrollBox 滚动列表')}
-					<scroll name="Scroll_List">
-						<vbox name="VBox_Rows">
-							{Array.from({ length: 6 }, (_, index) => (
-								<text
-									name={`Txt_Row_${index}`}
-									text={`列表项 Row ${index + 1}`}
-									size={22}
-									color={TEXT}
-									slot={{ padding: [0, 6, 0, 6], vAlign: 'start' }}
-								/>
-							))}
-						</vbox>
-					</scroll>
+					{/* A ScrollBox only clips once something gives it a height. In a VBox that is not
+					    free — Slate passes the leftover height down and CSS does not — so the height
+					    is stated explicitly. 6 rows ≈ 228px into 190px is a deliberate overflow. */}
+					<sizebox name="Size_Scroll" height={150}>
+						<scroll name="Scroll_List">
+							<vbox name="VBox_Rows">
+								{Array.from({ length: 6 }, (_, index) => (
+									<text
+										name={`Txt_Row_${index}`}
+										text={`列表项 Row ${index + 1}`}
+										size={22}
+										color={TEXT}
+										slot={{ padding: [0, 6, 0, 6], vAlign: 'start' }}
+									/>
+								))}
+							</vbox>
+						</scroll>
+					</sizebox>
 				</vbox>
 			</border>
 
-			{/* 7 — GridPanel + UniformGridPanel */}
+			{/* 7 — GridPanel + UniformGridPanel
+
+			    Both panels size their tracks from the cells' desired size; neither can pin a cell
+			    (GridSlot has no size rule in 4.27, and UniformGridSlot's only size input is the
+			    panel-wide min). So the cell size is stated where UMG does honour it: a SizeBox
+			    around each cell. The panel props stay as the demo of the panel API itself. */}
 			<border name="Card_Grid" color={CARD} padding={16} halign="left" valign="top" slot={cardSlot(6)}>
 				<vbox name="VBox_Grid">
 					{caption('Cap_Grid', 'GridPanel 2×2 / UniformGridPanel 4×2')}
 					<grid name="Grid_Quad" slot={{ padding: [0, 0, 0, 12] }}>
-						<border name="Quad_00" color="#2D6CDFFF" padding={6} halign="center" valign="center" slot={{ row: 0, column: 0, padding: [0, 0, 6, 6] }}>
-							<text name="Txt_Q00" text="0,0" size={20} color={TEXT} justify="center" />
-						</border>
-						<border name="Quad_01" color="#3FA86AFF" padding={6} halign="center" valign="center" slot={{ row: 0, column: 1, padding: [0, 0, 0, 6] }}>
-							<text name="Txt_Q01" text="0,1" size={20} color={TEXT} justify="center" />
-						</border>
-						<border name="Quad_10" color="#D98B38FF" padding={6} halign="center" valign="center" slot={{ row: 1, column: 0, padding: [0, 6, 6, 0] }}>
-							<text name="Txt_Q10" text="1,0" size={20} color={TEXT} justify="center" />
-						</border>
-						<border name="Quad_11" color="#C4485CFF" padding={6} halign="center" valign="center" slot={{ row: 1, column: 1, padding: [0, 6, 0, 0] }}>
-							<text name="Txt_Q11" text="1,1" size={20} color={TEXT} justify="center" />
-						</border>
+						<sizebox name="Size_Q00" width={200} height={60} slot={{ row: 0, column: 0, padding: [0, 0, 6, 6] }}>
+							<border name="Quad_00" color="#2D6CDFFF" padding={6} halign="center" valign="center">
+								<text name="Txt_Q00" text="0,0" size={20} color={TEXT} justify="center" />
+							</border>
+						</sizebox>
+						<sizebox name="Size_Q01" width={200} height={60} slot={{ row: 0, column: 1, padding: [0, 0, 0, 6] }}>
+							<border name="Quad_01" color="#3FA86AFF" padding={6} halign="center" valign="center">
+								<text name="Txt_Q01" text="0,1" size={20} color={TEXT} justify="center" />
+							</border>
+						</sizebox>
+						<sizebox name="Size_Q10" width={200} height={60} slot={{ row: 1, column: 0, padding: [0, 6, 6, 0] }}>
+							<border name="Quad_10" color="#D98B38FF" padding={6} halign="center" valign="center">
+								<text name="Txt_Q10" text="1,0" size={20} color={TEXT} justify="center" />
+							</border>
+						</sizebox>
+						<sizebox name="Size_Q11" width={200} height={60} slot={{ row: 1, column: 1, padding: [0, 6, 0, 0] }}>
+							<border name="Quad_11" color="#C4485CFF" padding={6} halign="center" valign="center">
+								<text name="Txt_Q11" text="1,1" size={20} color={TEXT} justify="center" />
+							</border>
+						</sizebox>
 					</grid>
-					<uniformgrid name="UGrid_Swatches" slotPadding={4} minSlotWidth={40} minSlotHeight={28}>
+					<uniformgrid name="UGrid_Swatches" slotPadding={4} minSlotWidth={88} minSlotHeight={30}>
 						{['#2D6CDFFF', '#3FA86AFF', '#D98B38FF', '#C4485CFF', '#6A5ACDFF', '#2AA6B5FF', '#8A8A99FF', '#E6E6F2FF'].map(
 							(color, index) => (
-								<border
-									name={`Swatch_${index}`}
-									color={color}
-									padding={[4, 4, 4, 4]}
-									halign="center"
-									valign="center"
+								<sizebox
+									name={`Size_Swatch_${index}`}
+									width={88}
+									height={30}
 									slot={{ row: Math.floor(index / 4), column: index % 4 }}
 								>
-									<text name={`Txt_Swatch_${index}`} text={`#${index}`} size={16} color="#101014FF" justify="center" />
-								</border>
+									<border name={`Swatch_${index}`} color={color} padding={[4, 4, 4, 4]} halign="center" valign="center">
+										<text name={`Txt_Swatch_${index}`} text={`#${index}`} size={16} color="#101014FF" justify="center" />
+									</border>
+								</sizebox>
 							),
 						)}
 					</uniformgrid>

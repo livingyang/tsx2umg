@@ -26,6 +26,7 @@
  */
 
 export type Tag =
+	| 'wbp'
 	| 'canvas'
 	| 'vbox'
 	| 'hbox'
@@ -50,6 +51,13 @@ export type Tag =
 
 /** Exactly the classes TSX2UMGBuilder::ResolveWidgetClass knows. Anything else must be added there first. */
 export type NodeType =
+	/**
+	 * An instance of another baked Widget Blueprint. The class is not a UMG component: it is
+	 * `/Game/Generated/UI/Components/WBP_<ref>`, i.e. one page from `examples/components/` that the
+	 * CLI bakes before the referencing page (see docs/web-to-umg-design.md §4.6). The IR string is
+	 * `UserWidgetRef` because it is not a UUserWidget class of its own.
+	 */
+	| 'UserWidgetRef'
 	| 'CanvasPanel'
 	| 'VerticalBox'
 	| 'HorizontalBox'
@@ -74,6 +82,7 @@ export type NodeType =
 
 /** The single mapping point between author-facing tags and UMG class names. */
 export const TAG_TO_TYPE: Record<Tag, NodeType> = {
+	wbp: 'UserWidgetRef',
 	canvas: 'CanvasPanel',
 	vbox: 'VerticalBox',
 	hbox: 'HorizontalBox',
@@ -148,7 +157,17 @@ export interface WrapSlotFields {
 	fillSpanWhenLessThan?: number;
 }
 
-export type Slot = CanvasSlot & BoxSlot & GridSlotFields & UniformGridSlotFields & WrapSlotFields;
+/**
+ * `align` is one prop with two meanings, told apart by its value: a [x, y] pivot in a canvas slot,
+ * a keyword for the cross axis of a box slot. toSlot() splits it into `alignment` / `hAlign` so the
+ * IR never has to guess (CanvasSlot.align and BoxSlot.align would otherwise be an impossible
+ * intersection - a tuple cannot also be 'center').
+ */
+export type Slot = Omit<CanvasSlot, 'align'> &
+	Omit<BoxSlot, 'align'> & { align?: CanvasSlot['align'] | BoxSlot['align'] } &
+	GridSlotFields &
+	UniformGridSlotFields &
+	WrapSlotFields;
 
 export interface CommonProps {
 	/** Widget name in the blueprint; also the variable name when `variable` is true. */
@@ -200,6 +219,38 @@ export interface ButtonProps extends CommonProps {
 }
 
 export type SpacerProps = CommonProps;
+
+/**
+ * SizeBox: one child plus its own size overrides. This is the only way the whitelist can pin a
+ * cell to a fixed size (GridPanel/UniformGridPanel tracks follow content in Slate, so "40 x 28
+ * swatch" has to be said by a SizeBox, not by a grid prop).
+ */
+export interface SizeBoxProps extends CommonProps {
+	children?: unknown;
+	/** Fixed width; maps to WidthOverride. */
+	width?: number;
+	/** Fixed height; maps to HeightOverride. */
+	height?: number;
+	/** Lower bound; maps to MinDesiredWidth. */
+	minWidth?: number;
+	/** Lower bound; maps to MinDesiredHeight. */
+	minHeight?: number;
+}
+
+/**
+ * One instance of a component page (`examples/components/<slug>.umg.tsx`). `ref` names the page,
+ * never an asset path: the baker owns where the WBP lives.
+ *
+ * v1 takes no children — a sub-widget instance cannot host designer-time content (its NamedSlots
+ * are filled at runtime by SetContentForSlot), and no props — that needs a blueprint variable
+ * description on the instance, which is a different feature.
+ */
+export interface WbpProps extends CommonProps {
+	/** Component page name, e.g. "Card". Resolves to /Game/Generated/UI/Components/WBP_Card. */
+	ref: string;
+	/** Rejected by check.ts and by the baker; declared here so `tsc` explains why. */
+	children?: never;
+}
 
 /** Border: one child plus its own brush / padding / content alignment (UBorderSlot). */
 export interface BorderProps extends CommonProps {
@@ -267,6 +318,8 @@ export interface ProgressProps extends CommonProps {
 	percent?: number;
 	/** Hex fill color; defaults to the widget tint. */
 	fillColor?: string;
+	/** Hex track color; defaults to #2A2A33 (the baker writes it as a flat brush). */
+	trackColor?: string;
 }
 
 /** CheckBox: at most one child, used as the label next to the box. */
@@ -285,6 +338,8 @@ export interface SpinBoxProps extends CommonProps {
 	value?: number;
 	min?: number;
 	max?: number;
+	/** Digits after the decimal point. 0 renders "12" instead of the USpinBox default "12.0". */
+	fractionalDigits?: number;
 }
 
 export interface RichTextProps extends CommonProps {
@@ -305,6 +360,8 @@ export interface RichTextProps extends CommonProps {
 export interface WidgetNode {
 	type: NodeType;
 	name: string;
+	/** Component page name; only set on UserWidgetRef. */
+	ref?: string;
 	style?: Record<string, unknown>;
 	brush?: Record<string, unknown>;
 	text?: Record<string, unknown>;
@@ -347,6 +404,7 @@ export const CONTROL_SPECS: Partial<Record<NodeType, Array<[string, string, Cont
 	ProgressBar: [
 		['percent', 'percent', 'number'],
 		['fillColor', 'fillColor', 'string'],
+		['trackColor', 'trackColor', 'string'],
 	],
 	CheckBox: [['checked', 'checked', 'bool']],
 	Slider: [
@@ -358,6 +416,14 @@ export const CONTROL_SPECS: Partial<Record<NodeType, Array<[string, string, Cont
 		['value', 'value', 'number'],
 		['min', 'min', 'number'],
 		['max', 'max', 'number'],
+		/** 0 renders "12" instead of the USpinBox default "12.0". */
+		['fractionalDigits', 'fractionalDigits', 'number'],
+	],
+	SizeBox: [
+		['width', 'widthOverride', 'number'],
+		['height', 'heightOverride', 'number'],
+		['minWidth', 'minWidthOverride', 'number'],
+		['minHeight', 'minHeightOverride', 'number'],
 	],
 };
 
@@ -481,6 +547,11 @@ export function jsx(tag: Tag, props: AnyProps, key?: string): ChildEntry {
 		type,
 		name: typeof props.name === 'string' ? props.name : `${type}_${autoNameCounter}`,
 	};
+	if (type === 'UserWidgetRef') {
+		// Stored verbatim; check.ts rejects anything that is not a bare identifier, so an asset
+		// path can never sneak through as a ref.
+		widget.ref = typeof props.ref === 'string' ? props.ref : '';
+	}
 
 	const style = toStyle(props);
 	if (style) widget.style = style;
@@ -517,6 +588,8 @@ export namespace JSX {
 		children: {};
 	}
 	export interface IntrinsicElements {
+		/** Sub-widget instance: a recorded component page, baked as its own WBP first. */
+		wbp: WbpProps;
 		/** CanvasPanel — absolute anchors. The usual page root. */
 		canvas: ContainerProps;
 		/** VerticalBox — children stack top to bottom. */
@@ -525,8 +598,8 @@ export namespace JSX {
 		hbox: ContainerProps;
 		/** Overlay — children stack on top of each other. */
 		overlay: ContainerProps;
-		/** SizeBox — constrains the wrapped child. */
-		sizebox: ContainerProps;
+		/** SizeBox — constrains the wrapped child (width/height overrides). */
+		sizebox: SizeBoxProps;
 		/** ScaleBox — scales the wrapped child (EStretch). */
 		scalebox: ScaleBoxProps;
 		/** Border — one child with a brush, its own padding and content alignment. */

@@ -13,6 +13,12 @@ export interface PageDesign {
 export interface PageDefinition {
 	/** Page name; becomes WBP_<name> and the asset sub-folder. */
 	name: string;
+	/**
+	 * Marks this page as a component: it is baked into /Game/Generated/UI/Components and can be
+	 * instantiated by other pages with `<wbp ref="<name>" />`. Only files under
+	 * `examples/components/` are read, and they must set this flag.
+	 */
+	component?: boolean;
 	/** Design resolution. Anchors are relative to this size. */
 	design: PageDesign;
 	/** Root element; must be a container. The root has no panel slot: it fills the page. */

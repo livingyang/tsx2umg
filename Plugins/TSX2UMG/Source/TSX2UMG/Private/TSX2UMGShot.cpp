@@ -73,12 +73,19 @@ namespace TSX2UMG
 			];
 		ScreenshotRoot->SlatePrepass(1.0f);
 
-		// -ShotVerbose:<log path>: dump the live layout so a wrong screenshot can be diagnosed
-		// without opening the editor (sizes, brushes, fonts).
-		FString VerbosePath;
-		FParse::Value(FCommandLine::Get(), TEXT("ShotVerbose="), VerbosePath);
-		if (!VerbosePath.IsEmpty())
+		/**
+		 * -ShotVerbose:<log path>: dump the layout so a wrong screenshot can be diagnosed without
+		 * opening the editor (sizes, brushes, fonts). Runs *after* DrawWidget: cached geometry is
+		 * only filled in by the paint pass, so a dump taken before it reports 0x0 everywhere.
+		 */
+		auto DumpLayout = [Widget, WidgetClass]()
 		{
+			FString VerbosePath;
+			FParse::Value(FCommandLine::Get(), TEXT("ShotVerbose="), VerbosePath);
+			if (VerbosePath.IsEmpty())
+			{
+				return;
+			}
 			const FString FullLogPath = FPaths::IsRelative(VerbosePath) ? FPaths::Combine(FPaths::ProjectDir(), VerbosePath) : VerbosePath;
 			TArray<UWidget*> AllWidgets;
 			if (Widget->WidgetTree)
@@ -144,6 +151,15 @@ namespace TSX2UMG
 				{
 					DumpWidget(Content->GetContent(), Depth + 1);
 				}
+				else if (UUserWidget* AsUserWidget = Cast<UUserWidget>(InWidget))
+				{
+					// A <wbp ref> instance owns a separate WidgetTree: walk into it, otherwise a
+					// mis-sized instance looks like a leaf and the cause stays invisible.
+					if (AsUserWidget->WidgetTree)
+					{
+						DumpWidget(AsUserWidget->WidgetTree->RootWidget, Depth + 1);
+					}
+				}
 			};
 			if (Widget->WidgetTree)
 			{
@@ -151,7 +167,7 @@ namespace TSX2UMG
 			}
 			IFileManager::Get().MakeDirectory(*FPaths::GetPath(FullLogPath), true);
 			FFileHelper::SaveStringArrayToFile(Lines, *FullLogPath);
-		}
+		};
 
 		// Textures referenced by the widget are loaded lazily; make sure their RHI resources
 		// exist on the render thread before Slate tries to bind them (otherwise every box brush
@@ -213,6 +229,9 @@ namespace TSX2UMG
 			return false;
 		}
 		Target->AddToRoot();
+
+		// Geometry is only cached once the paint pass has run, so dump here, not before DrawWidget.
+		DumpLayout();
 
 		bool bSaved = false;
 		{

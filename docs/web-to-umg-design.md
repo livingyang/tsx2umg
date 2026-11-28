@@ -256,17 +256,18 @@ export default (
 | `<wrap>` | `UWrapBox` | 多 | Wrap：`fill/fillSpanWhenLessThan` + padding/align | `innerPadding` |
 | `<scroll>` | `UScrollBox` | 1 | ScrollBox：`padding/hAlign/vAlign` | `orientation` |
 | `<switcher>` | `UWidgetSwitcher` | 多 | Switcher：`padding/hAlign/vAlign` | `index` |
-| `<sizebox>` | `USizeBox` | 1 | SizeBox：`padding/hAlign/vAlign` | — |
+| `<sizebox>` | `USizeBox` | 1 | SizeBox：`padding/hAlign/vAlign` | `width/height/minWidth/minHeight` |
 | `<scalebox>` | `UScaleBox` | 1 | ScaleBox：`padding/hAlign/vAlign` | `stretch/userScale` |
 | `<border>` | `UBorder` | 1 | Border：`padding/hAlign/vAlign` | `padding/hAlign/vAlign`（Border 自身） |
 | `<button>` | `UButton` | 1 | Button：`padding/hAlign/vAlign` | — |
 | `<checkbox>` | `UCheckBox` | 1（标签文本） | CheckBox：`padding/hAlign/vAlign` | `checked` |
 | `<slider>` | `USlider` | — | — | `value/min/max` |
-| `<spinbox>` | `USpinBox` | — | — | `value/min/max` |
-| `<progress>` | `UProgressBar` | — | — | `percent/fillColor` |
+| `<spinbox>` | `USpinBox` | — | — | `value/min/max/fractionalDigits` |
+| `<progress>` | `UProgressBar` | — | — | `percent/fillColor/trackColor` |
 | `<image>` | `UImage` | — | — | `src/drawAs/margin` |
 | `<text>` | `UTextBlock` | — | — | `text/textKey/ns/size/font/typeface/justify` |
 | `<richtext>` | `URichTextBlock` | — | — | `text/size/justify`，**必须给 `font`** |
+| `<wbp>` | 已烘的子 WBP 类 | 0 | 父容器的普通 slot | `ref`（**只此一个**，见 §4.6） |
 | `<spacer>` | `USpacer` | — | — | — |
 
 三条实测得出的硬约束：
@@ -286,6 +287,46 @@ export default (
 | `bind` | 生成时只做"标记"，不生成逻辑 | `name`（稳定性要求，见 §7.3） | `<Btn name="Btn_Start" />` |
 
 "不支持"的东西不是靠 lint 才拦，而是**类型里根本没有**：`class` / `margin` / `boxShadow` / `gradient` / `filter` / `clipPath` / `position` / `<div>` 都不存在，写了就是编译错误。阴影在美术侧直接烘进图片（方案里就这么写，不假装支持）。
+
+### 4.4 布局语义：IR 说"绝对边"，UMG 说"尺寸"（2026-11-28 实测修正）
+
+这一组问题是同一类：IR 与 Web 预览用的是 CSS 那套"绝对边"坐标，UMG 的 slot 不是。三个坑都是**内容控件会 shrink-wrap 时才被掩盖**，一旦有一处要"填满 slot"就暴露（子 WBP 一挂立刻全露）。
+
+1. **`UCanvasPanelSlot` 的 `Offsets.Right/Bottom` 不是右下边，而是宽高**。`UCanvasPanelSlot::SetSize` 写的正是 `Offsets.Right = Size.X`、`Offsets.Bottom = Size.Y`；只有**被拉伸的轴**（anchors min≠max）才是相对两个锚点的 margin。烘焙器因此必须按轴换算：非拉伸轴写 `right-left` / `bottom-top`，拉伸轴原样写。原样透传的症状是每个 canvas 子控件都比设计大出一个自己的 left/top 偏移——`Host_StatCard` 槽给 560×260，实测出来 640×436。
+2. **`GridPanel`/`UniformGridPanel` 的轨道按内容定尺寸**，不是均分。Web 侧曾用 `repeat(N, minmax(0,1fr))` 把轨道拉平，看着比 UMG 好看但不是 UMG 行为；现在改成 `repeat(N, auto)` + `justify/align-content:start`，并且格子里的方块要显式给 `<sizebox width height>`（否则内容尺寸就是格子尺寸）。
+3. **`Border` 的内容对齐挂在 Border 自己身上**（`UBorderSlot` 的 `HorizontalAlignment`/`VerticalAlignment` 来自 `UBorder` 的 `hAlign/vAlign`），不是子控件的 slot。所以预览里"内容控件"的 shrink-wrap 要读**父控件的 control**，不能只读子控件 slot：非 `fill` 对齐时子项 `width:max-content`。这条同时解释了历史上"按钮按内容宽 / 进度条不撑满"的偏差。
+
+配套的两条尺寸规则：
+
+- **`<sizebox>` 的 `width/height` 只是"期望尺寸"**：父容器是 `Fill` 时会被拉宽（`<vbox>` 子项要写 `slot={{ align: 'start' }}` 才能保持 520），`vbox` 的竖直轴是 `Auto` 所以 height 生效。想卡死宽高就同时给 width/height 并且别让父容器 Fill。
+- **`<scroll>` 没有高度就 0 高**：它不自己报期望高度，必须外层 `<sizebox height>` 收口（画廊里 `Size_Scroll = 150` 只露 4 行），预览侧对应 `flex:1 1 0;min-height:0`。
+
+### 4.5 字体：point 不是像素；默认皮肤要统一（同轮实测）
+
+- **`FSlateFontInfo::Size` 是 point**，Slate 按 96dpi 渲染 → 1 point = 4/3 px。IR 与预览里的 `size` 是**设计像素**，所以 C++ 侧必须 `round(px * 0.75)`；导入 `UFont` 的分支与 `FCoreStyle` 兜底同样写 point（18）。这一条解释了历次"同一个 72 号标题 Web 340px、UMG 455px"的根因，之前被当成"字体度量差"。
+- **默认皮肤不继承引擎**：`UProgressBar` 的 `FProgressBarStyle` 在 4.27 与 5.x 皮肤不同（4.27 浅灰轨道 + 填充再乘一层自带渐变），会让烘焙结果随版本漂移。烘焙器现在把 `BackgroundImage`/`FillImage` 都换成 flat brush：轨道 = `trackColor`（默认 `#2A2A33`）、填充 = 白 + `FillColorAndOpacity`，条高沿用引擎 marquee 图的 12px。
+- **按钮同理**：`UButton::SetBackgroundColor` 只是**乘数**，引擎默认按钮刷子是一张浅色渐变图 → 每个按钮都比设计色暗约 0.75 倍（实测烘焙 `34,83,173` vs 设计 `#2D6CDF = 45,108,223`）。现在整份 `FButtonStyle` 换成 flat brush（Normal = 设计色、Hovered +12% 白、Pressed −15% 黑、Disabled 40% 透明度），实测 `46,108,223`（≤1/255）。
+- `checkbox`/`slider`/`spinbox` 的箭头仍用引擎皮肤（外观差、行为一致），属已知未解决项。
+
+### 4.6 子 WBP：`<wbp ref="Card" />`
+
+**契约（v1 落地版）**
+
+| 项 | 规则 |
+|---|---|
+| 组件页放哪 | `tools/tsx2umg/examples/components/<slug>.umg.tsx`，且必须 `component: true` |
+| 烘焙成什么 | `/Game/Generated/UI/Components/WBP_<Name>`，类路径带 `_C`（否则拿到 `UWidgetBlueprint` 而不是 `UClass`） |
+| 引用写法 | `<wbp ref="Card" />`；`ref` 必须是裸标识符，**禁写资产路径** |
+| 子控件 / props | 禁 `children`（NamedSlot 由运行时填）、禁 `text/brush/control`；实例上的蓝图变量默认值 v1 不做 |
+| 顺序 | `planComponents` DFS 后序，依赖先烘；缺失 `E_IR_REF`，成环 `E_IR_REF component cycle: A -> B -> A` |
+| 预览 | 组件子树按实例 rect 内联渲染（缺组件画虚线红框） |
+
+**它没有期望尺寸**——这是最容易踩的一条。子 WBP 的内容是一张 canvas，填满父容器给它的 rect；而"内容尺寸"是 0。所以：
+
+- ✅ 能给的：`<canvas>` 槽、`<overlay>`、`<border>`、`<scrollbox>`（这些 slot 是 Fill，会把 rect 交下去），以及 **`<sizebox width height>` 包裹**。
+- ❌ 不能直挂：`<vbox>` `<hbox>` `<wrap>` `<grid>` `<uniformgrid>` —— 这些按子项**期望尺寸**排布，实例会变成 0×0，里面的东西全叠在原点（`check.ts` 直接报 `E_IR_REF`，实测 `StatPair` 里 hbox 内两个实例就是这么叠起来的）。
+
+组件页的 `design` 尺寸是它自己的画布尺寸（百分比锚点按它解析），所以**尽量与放置时的槽尺寸一致**；不一致时内容不会缩放，只会溢出或留白。
 
 ---
 

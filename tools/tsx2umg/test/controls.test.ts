@@ -29,7 +29,9 @@ describe('controls gallery', () => {
 		const ir = toIr(page);
 		const types = new Set<string>();
 		collectTypes(ir.root, types);
-		const expected = new Set(Object.values(TAG_TO_TYPE));
+		// UserWidgetRef is excluded on purpose: it needs a baked component page behind it, so it has
+		// its own acceptance page (component-host.umg.tsx) instead of a card in the gallery.
+		const expected = new Set([...Object.values(TAG_TO_TYPE)].filter((type) => type !== 'UserWidgetRef'));
 		expect([...expected].filter((type) => !types.has(type))).toEqual([]);
 	});
 

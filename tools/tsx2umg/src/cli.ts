@@ -21,9 +21,11 @@ import { pathToFileURL } from 'node:url';
 import { loadPage, typeCheck } from './load.ts';
 import { toIr, type UmgIr } from './page.ts';
 import { checkIr } from './check.ts';
+import { COMPONENT_ASSET_ROOT, loadComponentDir, planComponents, type ComponentPlan } from './components.ts';
 import { renderHtml, type AssetMap } from './preview.ts';
 import { bake, readReport, shot, REPO_ROOT } from './unreal.ts';
 import { shotWeb } from './shot-web.ts';
+import type { WidgetNode } from './jsx-runtime.ts';
 
 interface Options {
 	positional: string[];
@@ -100,9 +102,36 @@ async function writeJson(filePath: string, data: unknown): Promise<void> {
 	await writeFile(filePath, `${JSON.stringify(data, null, '\t')}\n`, 'utf8');
 }
 
-async function prepareIr(sourceFile: string): Promise<{ ir: UmgIr; issues: ReturnType<typeof checkIr> }> {
+/** Component pages live next to the examples: one file per component, `component: true`. */
+const COMPONENT_DIR = path.resolve(REPO_ROOT, 'tools', 'tsx2umg', 'examples', 'components');
+
+interface PreparedPage {
+	ir: UmgIr;
+	issues: ReturnType<typeof checkIr>;
+	plan: ComponentPlan;
+	/** Component roots by name, for the preview renderer. */
+	components: Record<string, WidgetNode>;
+}
+
+/**
+ * Loads the page, then everything it references. A `<wbp ref>` that the preview cannot rehearse is
+ * pointless, so refs are resolved (and the referenced pages checked) before any UE launch.
+ */
+async function preparePage(sourceFile: string): Promise<PreparedPage> {
 	const { page } = await loadPage(sourceFile);
-	return { ir: toIr(page), issues: checkIr(toIr(page)) };
+	const ir = toIr(page);
+	const registry = await loadComponentDir(COMPONENT_DIR);
+	const plan = planComponents(ir, registry);
+	const components: Record<string, WidgetNode> = {};
+	for (const entry of plan.order) {
+		components[entry.name] = entry.ir.root;
+	}
+	return { ir, issues: [...checkIr(ir), ...plan.issues], plan, components };
+}
+
+async function prepareIr(sourceFile: string): Promise<{ ir: UmgIr; issues: ReturnType<typeof checkIr> }> {
+	const { ir, issues } = await preparePage(sourceFile);
+	return { ir, issues };
 }
 
 async function cmdCheck(options: Options): Promise<number> {
@@ -152,13 +181,13 @@ async function cmdPreview(options: Options): Promise<number> {
 		console.error('usage: tsx2umg preview <page.umg.tsx> [--out f.html] [--open] [--serve]');
 		return 3;
 	}
-	const { ir, issues } = await prepareIr(source);
+	const { ir, issues, components } = await preparePage(source);
 	if (issues.length) {
 		printIssues(issues);
 		return 2;
 	}
 	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
-	const html = renderHtml(ir, assets.map);
+	const html = renderHtml(ir, assets.map, components);
 	const out = resolveOut(stringFlag(options, 'out'), `build/preview/${slug(ir.name)}.html`);
 	await mkdir(path.dirname(out), { recursive: true });
 	await writeFile(out, html, 'utf8');
@@ -181,16 +210,43 @@ async function cmdBake(options: Options): Promise<number> {
 		console.error('usage: tsx2umg bake <page.umg.tsx> [--assets m.json] [--out /Game/...] [--report f.json] [--force]');
 		return 3;
 	}
-	const { ir, issues } = await prepareIr(source);
+	const { ir, issues, plan } = await preparePage(source);
 	if (issues.length) {
 		printIssues(issues);
 		return 2;
 	}
 
+	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
+
+	// Components first, dependency-first: the parent stores the component's *class*, so the asset
+	// has to exist on disk before the parent's bake tries to load it.
+	for (const entry of plan.order) {
+		console.log(`baking component ${entry.name} -> ${COMPONENT_ASSET_ROOT}`);
+		const componentIr = resolveOut(undefined, `build/components/${slug(entry.name)}.ir.json`);
+		await writeJson(componentIr, entry.ir);
+		const componentReport = resolveOut(undefined, `build/bake-report.${slug(entry.name)}.json`);
+		const componentResult = await bake({
+			irPath: componentIr,
+			outRoot: COMPONENT_ASSET_ROOT,
+			assetsPath: assets.path,
+			reportPath: componentReport,
+			force: options.flags.force === true,
+			logPath: resolveOut(undefined, `build/bake-${slug(entry.name)}.log`),
+		});
+		const report = await readReport(componentReport);
+		if (!report?.ok) {
+			console.error(`component bake failed (${entry.name}, exit ${componentResult.code})`);
+			if (report?.error) console.error(`  ${report.error.code ?? 'E_INTERNAL'} ${report.error.path ?? ''}: ${report.error.message ?? ''}`);
+			else console.error(`  no report written; see build/bake-${slug(entry.name)}.log`);
+			return componentResult.code === 2 ? 2 : 3;
+		}
+		const stats = report.stats ?? {};
+		console.log(`ok  component=${entry.name}  widgets=${stats.widgets ?? '?'}  vars=${stats.variables ?? '?'}`);
+	}
+
 	const irPath = resolveOut(stringFlag(options, 'ir-out'), `build/${slug(ir.name)}.ir.json`);
 	await writeJson(irPath, ir);
 	const reportPath = resolveOut(stringFlag(options, 'report'), `build/bake-report.json`);
-	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
 
 	console.log(`baking ${ir.name} -> ${stringFlag(options, 'out') ?? '/Game/Generated/UI'}`);
 	const result = await bake({
@@ -246,13 +302,13 @@ async function cmdShotWeb(options: Options): Promise<number> {
 		console.error('usage: tsx2umg shot-web <page.umg.tsx> [--assets m.json] [--out f.png] [--size WxH]');
 		return 3;
 	}
-	const { ir, issues } = await prepareIr(source);
+	const { ir, issues, components } = await preparePage(source);
 	if (issues.length) {
 		printIssues(issues);
 		return 2;
 	}
 	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
-	const html = renderHtml(ir, assets.map);
+	const html = renderHtml(ir, assets.map, components);
 	const htmlPath = resolveOut(stringFlag(options, 'html'), `build/preview/${slug(ir.name)}.html`);
 	await mkdir(path.dirname(htmlPath), { recursive: true });
 	await writeFile(htmlPath, html, 'utf8');

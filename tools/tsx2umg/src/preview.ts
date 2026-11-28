@@ -16,6 +16,13 @@ import type { UmgIr } from './page.ts';
 
 export type AssetMap = Record<string, string>;
 
+/** Everything the renderer needs besides the IR itself. */
+export interface RenderContext {
+	assets: AssetMap;
+	/** Component roots by page name, so `<wbp ref>` renders the real subtree instead of a stub. */
+	components: Record<string, WidgetNode>;
+}
+
 const DEFAULT_FONT = 'system-ui, "Segoe UI", Roboto, "Songti SC", "Microsoft YaHei", sans-serif';
 
 function escapeHtml(text: string): string {
@@ -182,8 +189,8 @@ function gridRows(widget: WidgetNode): number {
 	return rows;
 }
 
-function renderChildren(widget: WidgetNode): string {
-	return (widget.children ?? []).map((entry, index) => renderEntry(entry, widget.type, index)).join('');
+function renderChildren(widget: WidgetNode, ctx: RenderContext): string {
+	return (widget.children ?? []).map((entry, index) => renderEntry(entry, widget, index, ctx)).join('');
 }
 
 function box(size: string, inner: string): string {
@@ -205,24 +212,41 @@ function textInner(text: Record<string, unknown>, widgetStyle: string, fallbackT
 	);
 }
 
-function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
+function renderWidgetInner(widget: WidgetNode, widgetStyle: string, ctx: RenderContext): string {
 	const tint = 'var(--tint, #FFFFFF)';
 	const extra = widgetStyle ? `${widgetStyle};` : '';
 	switch (widget.type) {
 		case 'CanvasPanel':
-			return box(`position:relative;width:100%;height:100%;${extra}`, renderChildren(widget));
+			return box(`position:relative;width:100%;height:100%;${extra}`, renderChildren(widget, ctx));
 		case 'VerticalBox':
-			return box(`display:flex;flex-direction:column;width:100%;height:100%;${extra}`, renderChildren(widget));
+			return box(`display:flex;flex-direction:column;width:100%;height:100%;${extra}`, renderChildren(widget, ctx));
 		case 'HorizontalBox':
-			return box(`display:flex;flex-direction:row;width:100%;height:100%;${extra}`, renderChildren(widget));
+			return box(`display:flex;flex-direction:row;width:100%;height:100%;${extra}`, renderChildren(widget, ctx));
 		case 'Overlay':
-			return box(`display:grid;grid-template-columns:1fr;grid-template-rows:1fr;width:100%;height:100%;${extra}`, renderChildren(widget));
-		case 'SizeBox':
-			return box(`width:100%;height:100%;${extra}`, renderChildren(widget));
+			return box(`display:grid;grid-template-columns:1fr;grid-template-rows:1fr;width:100%;height:100%;${extra}`, renderChildren(widget, ctx));
+		case 'SizeBox': {
+			// Slate: an unset override means "let the child decide"; a set override pins that axis
+			// regardless of what the parent slot offers. Mirrored 1:1 with WidthOverride etc.
+			const control = widget.control ?? {};
+			const width = control.widthOverride as number | undefined;
+			const height = control.heightOverride as number | undefined;
+			const minWidth = control.minWidthOverride as number | undefined;
+			const minHeight = control.minHeightOverride as number | undefined;
+			const parts = [
+				width !== undefined ? `width:${width}px` : 'width:100%',
+				height !== undefined ? `height:${height}px` : 'height:100%',
+				minWidth !== undefined ? `min-width:${minWidth}px` : '',
+				minHeight !== undefined ? `min-height:${minHeight}px` : '',
+			].filter(Boolean);
+			// A flex column makes the height override bind the child (see the SizeBox branch in
+			// renderEntry); without it a `height:100%` child of a fixed-height block still has to
+			// walk an auto-height wrapper and silently ignores the override.
+			return box(`${parts.join(';')};display:flex;flex-direction:column;box-sizing:border-box;${extra}`, renderChildren(widget, ctx));
+		}
 		case 'ScaleBox': {
 			const scale = widget.control?.userScale as number | undefined;
 			const transform = scale !== undefined ? `transform:scale(${scale});transform-origin:center;` : '';
-			return box(`width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;${transform}${extra}`, renderChildren(widget));
+			return box(`width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;${transform}${extra}`, renderChildren(widget, ctx));
 		}
 		case 'Border': {
 			const control = widget.control ?? {};
@@ -238,28 +262,29 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 			// `data-asset` is the hook assetCss paints: a border with a src gets the texture, a
 			// border without one keeps its flat brush color.
 			const assetAttr = asset ? ` data-asset="${escapeHtml(asset)}"` : '';
-			return `<div${assetAttr} style="display:flex;align-items:${align};justify-content:${justify};width:100%;height:100%;box-sizing:border-box;padding:${padding[1]}px ${padding[2]}px ${padding[3]}px ${padding[0]}px;background-repeat:no-repeat;background-size:100% 100%;background-color:${bg ?? '#FFFFFF22'};${extra}">${renderChildren(widget)}</div>`;
+			return `<div${assetAttr} style="display:flex;align-items:${align};justify-content:${justify};width:100%;height:100%;box-sizing:border-box;padding:${padding[1]}px ${padding[2]}px ${padding[3]}px ${padding[0]}px;background-repeat:no-repeat;background-size:100% 100%;background-color:${bg ?? '#FFFFFF22'};${extra}">${renderChildren(widget, ctx)}</div>`;
 		}
 		case 'GridPanel': {
 			const columns = gridColumns(widget);
 			const rows = gridRows(widget);
+			// Slate truth: UGridPanel sizes every track from its cells' desired size; it does not
+			// distribute leftover space. `auto` tracks + start packing reproduce that, which is why
+			// the preview no longer looks "better" than UMG — it now looks the same.
 			return box(
-				`display:grid;grid-template-columns:repeat(${columns}, minmax(0, 1fr));grid-template-rows:repeat(${rows}, minmax(0, 1fr));width:100%;height:100%;${extra}`,
-				renderChildren(widget),
+				`display:grid;grid-template-columns:repeat(${columns}, auto);grid-template-rows:repeat(${rows}, auto);justify-content:start;align-content:start;width:100%;height:100%;${extra}`,
+				renderChildren(widget, ctx),
 			);
 		}
 		case 'UniformGridPanel': {
 			const columns = gridColumns(widget);
 			const rows = gridRows(widget);
 			const gap = (widget.control?.slotPadding as number | undefined) ?? 0;
-			// minSlotWidth/minSlotHeight are the panel's own desired-size floor in Slate; using
-			// them as the row floor is what keeps the preview readable when the parent gives the
-			// panel an indefinite height (a VBox child, for instance).
+			// minSlotWidth/minSlotHeight are a per-cell floor, not a stretch target.
 			const minWidth = (widget.control?.minSlotWidth as number | undefined) ?? 0;
-			const minHeight = (widget.control?.minSlotHeight as number | undefined) ?? 24;
+			const minHeight = (widget.control?.minSlotHeight as number | undefined) ?? 0;
 			return box(
-				`display:grid;grid-template-columns:repeat(${columns}, minmax(${minWidth}px, 1fr));grid-template-rows:repeat(${rows}, minmax(${minHeight}px, 1fr));gap:${gap}px;width:100%;height:100%;${extra}`,
-				renderChildren(widget),
+				`display:grid;grid-template-columns:repeat(${columns}, minmax(${minWidth}px, auto));grid-template-rows:repeat(${rows}, minmax(${minHeight}px, auto));gap:${gap}px;justify-content:start;align-content:start;width:100%;height:100%;${extra}`,
+				renderChildren(widget, ctx),
 			);
 		}
 		case 'WrapBox': {
@@ -267,7 +292,7 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 			const gap = inner ? `${inner[1]}px ${inner[0]}px` : '0';
 			return box(
 				`display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;gap:${gap};width:100%;height:100%;${extra}`,
-				renderChildren(widget),
+				renderChildren(widget, ctx),
 			);
 		}
 		case 'ScrollBox': {
@@ -277,7 +302,7 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 				: `display:flex;flex-direction:column;align-items:stretch;`;
 			return box(
 				`width:100%;height:100%;overflow:auto;${content}${extra}`,
-				renderChildren(widget),
+				renderChildren(widget, ctx),
 			);
 		}
 		case 'WidgetSwitcher': {
@@ -285,7 +310,7 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 			return box(
 				`position:relative;width:100%;height:100%;${extra}`,
 				(widget.children ?? [])
-					.map((entry, index) => (index === active ? renderEntry(entry, widget.type, index) : ''))
+					.map((entry, index) => (index === active ? renderEntry(entry, widget, index, ctx) : ''))
 					.join(''),
 			);
 		}
@@ -293,7 +318,7 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 			const bg = cssColor(widget.style?.color as string | undefined) ?? '#3A3A3A';
 			return box(
 				`display:flex;align-items:center;justify-content:center;width:100%;min-height:1px;padding:6px 16px;box-sizing:border-box;background:${bg};border-radius:4px;${extra}`,
-				renderChildren(widget),
+				renderChildren(widget, ctx),
 			);
 		}
 		case 'CheckBox': {
@@ -303,7 +328,7 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 				: '<span style="width:0;height:0;"></span>';
 			return box(
 				`display:flex;flex-direction:row;align-items:center;gap:10px;width:100%;${extra}`,
-				`<div style="width:22px;height:22px;border:2px solid #E6E6E6;border-radius:3px;background:#1B1B20;display:flex;align-items:center;justify-content:center;flex:0 0 auto;">${glyph}</div>${renderChildren(widget)}`,
+				`<div style="width:22px;height:22px;border:2px solid #E6E6E6;border-radius:3px;background:#1B1B20;display:flex;align-items:center;justify-content:center;flex:0 0 auto;">${glyph}</div>${renderChildren(widget, ctx)}`,
 			);
 		}
 		case 'Slider': {
@@ -330,8 +355,11 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 		case 'ProgressBar': {
 			const percent = Math.max(0, Math.min(1, (widget.control?.percent as number | undefined) ?? 0));
 			const fill = cssColor(widget.control?.fillColor as string | undefined) ?? cssColor(widget.style?.color as string | undefined) ?? '#6FB3FF';
+			const track = cssColor(widget.control?.trackColor as string | undefined) ?? '#2A2A33';
+			// 12px is what UE's default marquee image measures, and the baker replaces the engine
+			// style with flat brushes in exactly these two colours (see TSX2UMGBuilder progress).
 			return box(
-				`width:100%;height:18px;background:#2A2A33;border-radius:4px;overflow:hidden;${extra}`,
+				`width:100%;height:12px;background:${track};${extra}`,
 				`<div style="width:${percent * 100}%;height:100%;background:${fill};"></div>`,
 			);
 		}
@@ -346,12 +374,26 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 			return textInner(widget.text ?? {}, extra, tint);
 		case 'Spacer':
 			return box(`width:100%;min-height:8px;${extra}`, '');
+		case 'UserWidgetRef': {
+			// The instance is a hole in the parent layout that the component's own tree fills. Rendering
+			// the real subtree (rather than a placeholder) is what makes `<wbp>` previewable at all.
+			const ref = widget.ref ?? '';
+			const root = ctx.components[ref];
+			if (!root) {
+				return box(
+					`width:100%;height:100%;display:flex;align-items:center;justify-content:center;border:1px dashed #C4485C;color:#C4485C;font-size:14px;box-sizing:border-box;${extra}`,
+					escapeHtml(`missing component ${ref}`),
+				);
+			}
+			return `<div data-wbp="${escapeHtml(ref)}" style="position:relative;width:100%;height:100%;${extra}">${renderWidgetInner(root, styleCss(root), ctx)}</div>`;
+		}
 		default:
 			return '';
 	}
 }
 
-function renderEntry(entry: ChildEntry, parentType: string | undefined, index: number): string {
+function renderEntry(entry: ChildEntry, parent: WidgetNode | undefined, index: number, ctx: RenderContext): string {
+	const parentType = parent?.type;
 	const widget = entry.widget;
 	let slotCss: string;
 	switch (parentType) {
@@ -383,15 +425,38 @@ function renderEntry(entry: ChildEntry, parentType: string | undefined, index: n
 		case 'SizeBox':
 		case 'ScaleBox':
 		case 'ScrollBox':
-		case 'WidgetSwitcher':
-			slotCss = `flex:1 1 auto;${paddingCss(entry.slot) ? `padding:${paddingCss(entry.slot)};` : ''}`;
+		case 'WidgetSwitcher': {
+			// A content widget arranges its single child with an alignment of its own — for a Border
+			// that is the *widget's* HorizontalAlignment (the `halign` control prop), not the child
+			// slot's. Anything other than `fill` shrink-wraps the child, which is why a Border with
+			// halign="left" makes the VBox inside it content-wide in UMG. `max-content` reproduces
+			// the shrink; `fill` keeps the classic 100% stretch.
+			const ownH = (parent?.control?.hAlign as string | undefined) ?? (entry.slot?.hAlign as string | undefined);
+			const ownV = (parent?.control?.vAlign as string | undefined) ?? (entry.slot?.vAlign as string | undefined);
+			const shrinkX = ownH !== undefined && ownH !== 'fill';
+			const shrinkY = ownV !== undefined && ownV !== 'fill';
+			const parts: string[] = [];
+			if (parentType === 'SizeBox' && typeof parent?.control?.heightOverride === 'number') {
+				// A SizeBox height override *constrains* the child; in CSS that only works if the
+				// child may shrink below its content, hence the 0 basis and min-height:0.
+				parts.push('flex:1 1 0', 'min-height:0');
+				if (shrinkY) parts.push('height:max-content');
+			} else {
+				parts.push(shrinkX ? 'width:max-content;flex:0 1 auto' : 'flex:1 1 auto');
+				if (shrinkY) parts.push('height:max-content;align-self:auto');
+			}
+			parts.push('min-width:0');
+			const padding = paddingCss(entry.slot);
+			if (padding) parts.push(`padding:${padding}`);
+			slotCss = parts.join(';');
 			break;
+		}
 		default:
 			slotCss = 'position:relative;width:100%;height:100%';
 	}
 
 	const widgetStyle = styleCss(widget);
-	return `<div data-widget="${widget.type}" data-name="${escapeHtml(widget.name)}" style="${slotCss}">${renderWidgetInner(widget, widgetStyle)}</div>`;
+	return `<div data-widget="${widget.type}" data-name="${escapeHtml(widget.name)}" style="${slotCss}">${renderWidgetInner(widget, widgetStyle, ctx)}</div>`;
 }
 
 /**
@@ -410,9 +475,10 @@ function assetCss(assets: AssetMap): string {
 	return [...faces, ...images].join('\n');
 }
 
-export function renderHtml(ir: UmgIr, assets: AssetMap = {}): string {
+export function renderHtml(ir: UmgIr, assets: AssetMap = {}, components: Record<string, WidgetNode> = {}): string {
+	const ctx: RenderContext = { assets, components };
 	const [width, height] = ir.design;
-	const body = renderEntry({ widget: ir.root }, undefined, 0);
+	const body = renderEntry({ widget: ir.root }, undefined, 0, ctx);
 	return `<!doctype html>
 <html lang="zh-CN">
 <head>

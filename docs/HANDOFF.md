@@ -96,22 +96,33 @@ bun test; bun x tsc --noEmit
 8. **4.27（G1）闭环已跑通**（2026-11-28，引擎 4.27.2 + MSVC 14.43）：插件编译 8s，`check` → `bake`（8 widgets / 2 vars / 2 assets）→ `shot` + `shot-web` 两张图均正常出图，`verify` 退出码 0；重跑 `bake` 显示 `assets=0/2`（两张均为 reimported，幂等性成立）。4.27 的差异全部收敛在 `TSX2UMGCompat.cpp`，`Builder` / `Importer` / `Shot` 零 `#if`（CI 守卫仍通过）。
 9. **控件白名单扩到 20 种并全量出图**（2026-11-28）：`examples/controls-gallery.umg.tsx` 一页实例化全部标签（canvas/vbox/hbox/overlay/grid/uniformgrid/wrap/scroll/switcher/sizebox/scalebox/border/button/checkbox/slider/spinbox/progress/image/text/richtext/spacer），4.27 下 `verify` 产出 `bake 119 widgets / 7 vars`，`build/shots/{web,umg}_controls-gallery.png` 两张图控件全部可见。配套：`check.ts` 按父控件校验 slot 键、按控件校验 `control` 键；`ApplySlot` 扩到 Grid/UniformGrid/Wrap/Scroll/Switcher/Border/SizeBox/ScaleBox slot；`ApplyControl` 承接 percent/value/min/max/index/stretch/orientation/padding；`controls.test.ts` 新增 5 个用例（含"全部类型都出现""非法 control 键""非法 slot 字段"）。**`<richtext>` 必须显式给 `font`**（URichTextBlock 无 Slate 兜底字体，缺字体时每字符渲染成一个缺字方块）。
 
-当前最佳产物：`build/shots/{web,umg}_controls-gallery.png`（20 种控件一页比对）与 `build/shots/{web,umg}_main-menu.png`（4.27 产出；layout parity 差异见 §6）。
+10. **子 WBP 全链路 + 布局语义修正**（2026-11-28，4.27）：`<wbp ref="Card" />` 端到端跑通——`src/components.ts` 的 `planComponents`（DFS 后序、环检测、缺失 `E_IR_REF`）→ `cmdBake` 先烘组件（`/Game/Generated/UI/Components/WBP_<Name>`）再烘页面 → C++ `ResolveComponentClass`（必须 `_C` 类路径）→ 预览按实例 rect 内联子树。验收页 `examples/component-host.umg.tsx` 四种放置（canvas 槽 / 组件里套组件 / vbox+SizeBox / 两个并排）5 个实例 rect 全部精确：`Host_StatCard 560×260`、`Host_StatPair 1140×260`（内含 `PairLeft/Right 560×260`）、`Size_HostCard 520×240`、`Host_A/B 480×220`。同步修掉三个长期偏差：canvas offsets 换算（§4.4）、字体 point/px 4/3（§4.5）、progress bar 皮肤统一（§4.5）。`bun test 22 pass`，两页 `verify` 退出码 0。
+
+当前最佳产物：`build/shots/{web,umg}_component-host.png`（子 WBP 四放置）与 `build/shots/{web,umg}_controls-gallery.png`（21 标签一页比对），以及叠图 `build/shots/compare_*.png`。
 
 ---
 
 ## 6. 已知未解决（按优先级）
 
-1. **VBox 子项宽度语义不一致**：web 侧按钮撑满 slot（518px），UMG 侧按内容宽度居中。需要选定一种语义写进设计文档的 slot 规范，然后两边都改。
-2. **UMG 内容整体左偏**：`MenuBox` 内容中心落在 x≈830，设计点 960。怀疑 `ApplyCanvasSlot` 的 anchors/offsets → size 换算与 `bAutoSize` 组合处。
-3. **按钮底色偏暗**：UMG `28,77,163` vs web `46,108,222`（后者就是 `#2D6CDF`）。tint 叠加了默认 button 刷子，不是纯色填充。
-4. **字体度量差异**：同 TTF 同 `size:72`，标题宽 web 340 / umg 455。验收基准应是"外框尺寸与断行点"，不是整图 diff。
-5. **GridPanel / UniformGridPanel 子项按内容定尺寸**：`minSlotWidth/minSlotHeight` 在 4.27 下没有把 cell 撑到标称尺寸（画廊里色块落成 ~40×40 的"内容大小"，不是 40×28 的槽位），GridPanel 的 cell 也会塌到内容大小。预览侧现在按 `minSlotHeight` 设行下限，所以两边对不上；根治要改 `ApplyControl` 里对 `SetMinDesiredSlotWidth/Height` 的用法，或给这两个 panel 补 slot 尺寸覆盖。
-6. **ScrollBox 内容超高时会被裁切**（`ClipToBounds` 生效，Row 6 被切半行），web 侧则继续溢出。验收页已把行数降到卡片装得下的量；若要做"可滚动内容"的 parity，需要给 ScrollBox 引入显式高度来源（SizeBox 覆盖高度或 canvas slot）。
+**已修复，不要再当 gap 追**（2026-11-28，详见设计文档 §4.4/§4.5/§4.6）：
+
+- **"UMG 内容整体左偏 / 卡片比设计宽"**：根因是 `UCanvasPanelSlot` 的 `Offsets.Right/Bottom` 是非拉伸轴上的**宽高**而不是右下边（`SetSize` 就是写 `Right = Size.X`）。烘焙器现在按轴换算（拉伸轴才当 margin）。原样透传时每个 canvas 子项都大出一个 left/top 偏移，`Host_StatCard` 槽 560×260 实测 640×436。
+- **"VBox 子项宽度语义不一致"**：UMG 侧本来就是"内容宽 + Border 自身对齐"，是 web 预览把内容控件当 fill 了。预览改为读父控件 `control.hAlign/vAlign` 做 shrink-wrap。
+- **"按钮底色偏暗"**：`UButton::SetBackgroundColor` 只是乘数，叠在引擎自带渐变刷子上 → 暗约 0.75 倍。现在整份 `FButtonStyle` 换成 flat brush（§4.5），实测烘焙色与设计色差 ≤1/255；同点位 `bg 22,22,28 / button 46,108,223 / tile 46,108,223` vs web `21,21,28 / 45,108,223 / 45,108,223`。
+- **"字体度量差 115px"**：`FSlateFontInfo::Size` 是 point（96dpi → 4/3 px），IR 里的 size 是设计像素，C++ 侧已 `round(px*0.75)`。
+- **"Grid/UniformGrid 子项落成内容尺寸"**：不是 bug，是 Slate 的真实行为（轨道按内容定尺寸）。画廊改为格子内显式 `<sizebox>` 给尺寸，预览轨道改 `auto` + start 对齐。
+- **"ScrollBox 内容被裁切"**：给外层 `<sizebox height>` 收口即可两边一致（画廊 `Size_Scroll=150` 只露 4 行）。
+
+剩下的：
+
+1. **`Overlay` 两层文字叠印**：画廊里像重影，属预期（Overlay 就是叠），不是偏差。
+2. **`CheckBox`/`Slider`/`SpinBox` 仍是引擎默认皮肤**：行为一致、外观差（4.27 的勾选框是原生小方块、滑块手柄是方块）。要彻底一致得像 progress/button 一样换 flat brush 并自绘 mark。
+3. **子 WBP 的实例 props（蓝图变量默认值）**：v1 明确不做，需要 `FBPVariableDescription`。
+4. **`list/tile/tree/combo/retainer/blur` 仍未进白名单**：子 WBP 只是前置条件之一；ListView/TileView/TreeView 还需要 entry widget 实现 `IUserObjectListEntry` 与运行时 item 数据源，纯编辑器烘焙给不出条目。
 
 **待用户拍板**
 
-- `verify` 是否要量化差异（输出 `metrics.json`：bbox 偏差 / SSIM / ΔE），还是保持"两边出图 + 人看"。
+- `verify` 是否要量化差异（输出 `metrics.json`：bbox 偏差 / SSIM / ΔE），还是保持"两边出图 + 人看"。当前粗量（2× 采样、每通道绝对差阈值 >8）：`main-menu` 平均 1.53/255、1.4% 像素；`component-host` 6.56 / 5.1%；`controls-gallery` 6.89 / 7.1%（diff 全集中在文字抗锯齿与 checkbox/slider/spinbox 皮肤）。
 - 纹理压缩策略：现在 uncompressed BGRA8 + `TC_EditorIcon`，包体偏大；是否换编辑器内重压或 DDC 路径。
 
 **已知未做**
@@ -175,7 +186,7 @@ bun test; bun x tsc --noEmit
 
 ## 9. 接手后第一步建议
 
-先修 §6 的第 2、3 条（偏移与按钮 tint）：两条都是小改动，但它们是其余测量的基准——基准不正，"字体度量差 115px"这种结论会失真。修完再碰宽度语义，最后才做字体度量比对与 `metrics.json` 自动化。
+§6 里"偏移 / 宽度 / 按钮 tint / 字体度量 / grid 尺寸 / scroll 裁切"六条已全部关闭，不必再复现。下一步优先级：① 把 `verify` 的比对量化（`metrics.json`：bbox 偏差 / SSIM / ΔE），当前只有人看叠图；② 决定 checkbox/slider 是否也走 flat brush 自绘（现在唯一还看得出外观差的一档）；③ 再往上才是 `list/tile/tree`（需要 entry widget + 运行时数据源，纯烘焙给不出）。
 
 ---
 

@@ -4,6 +4,7 @@
 #include "TSX2UMGCompat.h"
 
 #include "WidgetBlueprint.h"
+#include "Styling/CoreStyle.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Widget.h"
 #include "Components/PanelWidget.h"
@@ -43,6 +44,7 @@
 #include "Components/RichTextBlock.h"
 #include "Components/PanelSlot.h"
 #include "Components/SlateWrapperTypes.h"
+#include "Blueprint/UserWidget.h"
 #include "Styling/CoreStyle.h"
 #include "Engine/Font.h"
 
@@ -196,6 +198,31 @@ namespace
 		return nullptr;
 	}
 
+	/**
+	 * A `<wbp ref>` instance is a class the pipeline generated earlier, not a UMG component: the
+	 * CLI bakes the component page into /Game/Generated/UI/Components before this page runs (see
+	 * docs/web-to-umg-design.md §4.6). Loading the *class* needs the `.WBP_X_C` object path; the
+	 * bare asset path yields the UWidgetBlueprint object and fails the UClass cast.
+	 */
+	UClass* ResolveComponentClass(const FString& Ref, const FString& NodePath, FString& OutError)
+	{
+		const FString ClassPath = FString::Printf(TEXT("/Game/Generated/UI/Components/WBP_%s.WBP_%s_C"), *Ref, *Ref);
+		UClass* WidgetClass = LoadObject<UClass>(nullptr, *ClassPath);
+		if (!WidgetClass)
+		{
+			OutError = FString::Printf(
+				TEXT("E_IR_REF: %s component '%s' is not baked (expected class %s); bake its page from examples/components/ first"),
+				*NodePath, *Ref, *ClassPath);
+			return nullptr;
+		}
+		if (!WidgetClass->IsChildOf(UUserWidget::StaticClass()))
+		{
+			OutError = FString::Printf(TEXT("E_IR_REF: %s %s is not a UserWidget class"), *NodePath, *ClassPath);
+			return nullptr;
+		}
+		return WidgetClass;
+	}
+
 	bool IsContainerType(const FString& Type)
 	{
 		return Type == TEXT("CanvasPanel") || Type == TEXT("VerticalBox") || Type == TEXT("HorizontalBox")
@@ -280,11 +307,29 @@ UWidget* FTSX2UMGBuilder::BuildNode(UWidgetTree* Tree, const TSharedPtr<FJsonObj
 		return nullptr;
 	}
 
-	UClass* WidgetClass = ResolveWidgetClass(Type);
-	if (!WidgetClass)
+	UClass* WidgetClass = nullptr;
+	if (Type == TEXT("UserWidgetRef"))
 	{
-		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s has unknown type '%s'"), *NodePath, *Type);
-		return nullptr;
+		FString Ref;
+		if (!Node->TryGetStringField(TEXT("ref"), Ref) || Ref.IsEmpty())
+		{
+			OutError = FString::Printf(TEXT("E_IR_REF: %s UserWidgetRef missing 'ref'"), *NodePath);
+			return nullptr;
+		}
+		WidgetClass = ResolveComponentClass(Ref, NodePath, OutError);
+		if (!WidgetClass)
+		{
+			return nullptr;
+		}
+	}
+	else
+	{
+		WidgetClass = ResolveWidgetClass(Type);
+		if (!WidgetClass)
+		{
+			OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s has unknown type '%s'"), *NodePath, *Type);
+			return nullptr;
+		}
 	}
 
 	FString Name;
@@ -452,9 +497,22 @@ bool FTSX2UMGBuilder::ApplySlot(UWidget* Child, UPanelSlot* Slot, const TSharedP
 			static_cast<float>(Anchors[0]), static_cast<float>(Anchors[1]),
 			static_cast<float>(Anchors[2]), static_cast<float>(Anchors[3]));
 
+		// IR (and the web preview) spell canvas offsets as absolute edges: [left, top, right,
+		// bottom] measured inside the canvas, so size = right-left / bottom-top.
+		// UCanvasPanelSlot does NOT store that: per axis it stores Left/Top as the position and
+		// Right/Bottom as the *size* when the axis is not stretched (UCanvasPanelSlot::SetSize
+		// writes Offsets.Right = Size.X), and as margins from both anchors when it is stretched.
+		// Writing absolute edges straight through makes every canvas child too big by its own
+		// left/top offset - invisible as long as the content is content-sized, obvious the moment
+		// a child is supposed to fill its slot.
+		const bool bStretchX = Anchors[0] != Anchors[2];
+		const bool bStretchY = Anchors[1] != Anchors[3];
+
 		const FMargin SlotOffsets(
-			static_cast<float>(Offsets[0]), static_cast<float>(Offsets[1]),
-			static_cast<float>(Offsets[2]), static_cast<float>(Offsets[3]));
+			static_cast<float>(Offsets[0]),
+			static_cast<float>(Offsets[1]),
+			static_cast<float>(bStretchX ? Offsets[2] : Offsets[2] - Offsets[0]),
+			static_cast<float>(bStretchY ? Offsets[3] : Offsets[3] - Offsets[1]));
 
 		const FVector2D SlotAlignment = bHasAlignment
 			? FVector2D(Alignment[0], Alignment[1])
@@ -593,7 +651,33 @@ bool FTSX2UMGBuilder::ApplyStyle(UWidget* Widget, const TSharedPtr<FJsonObject>&
 		}
 		else if (UButton* Button = Cast<UButton>(Widget))
 		{
-			Button->SetBackgroundColor(Color);
+			// SetBackgroundColor is a *multiplier* over the engine's default button brush, and that
+			// brush is a light gradient image: every button baked ~0.75x darker than the design
+			// colour (measured 34,83,173 vs #2D6CDF = 45,108,223). Replace the style with flat
+			// colour brushes so `color` is the colour; hover/pressed stay derived from it instead
+			// of from a per-generation engine skin.
+			const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+			if (!WhiteBrush)
+			{
+				Button->SetBackgroundColor(Color);
+				return true;
+			}
+			const auto FlatBrush = [WhiteBrush](const FLinearColor& InColor)
+			{
+				FSlateBrush Brush = *WhiteBrush;
+				Brush.DrawAs = ESlateBrushDrawType::Box;
+				Brush.TintColor = FSlateColor(InColor);
+				return Brush;
+			};
+
+			FButtonStyle Style;
+			Style.Normal = FlatBrush(Color);
+			Style.Hovered = FlatBrush(FMath::Lerp(Color, FLinearColor::White, 0.12f));
+			Style.Pressed = FlatBrush(FMath::Lerp(Color, FLinearColor::Black, 0.15f));
+			Style.Disabled = FlatBrush(FLinearColor(Color.R, Color.G, Color.B, Color.A * 0.4f));
+			Style.NormalPadding = FMargin(0.0f);
+			Style.PressedPadding = FMargin(0.0f);
+			Button->SetStyle(Style);
 		}
 		else if (UBorder* Border = Cast<UBorder>(Widget))
 		{
@@ -726,10 +810,15 @@ bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& 
 	// current default style and override only what the IR states.
 	FSlateFontInfo Font = Text ? Compat::GetTextFont(Text) : RichText->GetDefaultTextStyle().Font;
 
+	// FSlateFontInfo::Size is in *points* for a composite font, and Slate renders at 96 dpi, so a
+	// point measures 96/72 = 4/3 px. The IR (and the web preview) speak design pixels, hence the
+	// conversion: without it every UMG string came out exactly 1.33x too large, which is the
+	// "font metric" delta the first comparison rounds kept reporting.
+	constexpr double PointsPerPixel = 0.75;
 	double Size = 0.0;
 	if (TextObj->TryGetNumberField(TEXT("size"), Size) && Size > 0.0)
 	{
-		Font.Size = static_cast<int32>(Size);
+		Font.Size = FMath::Max(1, FMath::RoundToInt(Size * PointsPerPixel));
 	}
 
 	FString FontName;
@@ -740,8 +829,9 @@ bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& 
 		{
 			return false;
 		}
-		// Rebuild the info around the imported UFont, keeping the size resolved above.
-		Font = FSlateFontInfo(static_cast<const UObject*>(FontObject), static_cast<float>(Font.Size == 0 ? 24 : Font.Size), FName(TEXT("Regular")));
+		// Rebuild the info around the imported UFont, keeping the size resolved above (already in
+		// points; passing px here would re-introduce the 4/3 error).
+		Font = FSlateFontInfo(static_cast<const UObject*>(FontObject), static_cast<float>(Font.Size == 0 ? 18 : Font.Size), FName(TEXT("Regular")));
 	}
 
 	FString Typeface;
@@ -792,7 +882,7 @@ bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& 
 		// TextBlock uses; then rich text looks exactly like a TextBlock for unstyled content.
 		if (FontName.IsEmpty())
 		{
-			Font = FCoreStyle::GetDefaultFontStyle(FName(TEXT("Regular")), Font.Size > 0 ? Font.Size : 24);
+			Font = FCoreStyle::GetDefaultFontStyle(FName(TEXT("Regular")), Font.Size > 0 ? Font.Size : 18);
 		}
 		RichText->SetDefaultFont(Font);
 		if (bHasColor)
@@ -843,9 +933,17 @@ bool FTSX2UMGBuilder::ApplyControl(UWidget* Widget, const FString& Type, const T
 	{
 		Allowed = { TEXT("checked") };
 	}
-	else if (Type == TEXT("Slider") || Type == TEXT("SpinBox"))
+	else if (Type == TEXT("Slider"))
 	{
 		Allowed = { TEXT("value"), TEXT("min"), TEXT("max") };
+	}
+	else if (Type == TEXT("SpinBox"))
+	{
+		Allowed = { TEXT("value"), TEXT("min"), TEXT("max"), TEXT("fractionalDigits") };
+	}
+	else if (Type == TEXT("SizeBox"))
+	{
+		Allowed = { TEXT("widthOverride"), TEXT("heightOverride"), TEXT("minWidthOverride"), TEXT("minHeightOverride") };
 	}
 	else
 	{
@@ -937,6 +1035,45 @@ bool FTSX2UMGBuilder::ApplyControl(UWidget* Widget, const FString& Type, const T
 	}
 	else if (UProgressBar* Progress = Cast<UProgressBar>(Widget))
 	{
+		// The engine's default FProgressBarStyle differs between generations (4.27 draws a
+		// light-grey track and multiplies the fill by its own gradient image), which would make
+		// the bake drift away from the design preview. Replace both images with flat brushes so
+		// `fillColor` means exactly what it says and the track colour is a design value:
+		// flat white brushes tinted per image, keeping the marquee image for its desired height.
+		{
+			const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+			if (WhiteBrush)
+			{
+				FProgressBarStyle Style = Progress->WidgetStyle;
+
+				Style.BackgroundImage = *WhiteBrush;
+				Style.BackgroundImage.DrawAs = ESlateBrushDrawType::Box;
+				Style.BackgroundImage.TintColor = FSlateColor(FLinearColor::FromSRGBColor(FColor(0x2A, 0x2A, 0x33, 0xFF)));
+
+				Style.FillImage = *WhiteBrush;
+				Style.FillImage.DrawAs = ESlateBrushDrawType::Box;
+				Style.FillImage.TintColor = FSlateColor(FLinearColor::White);
+
+				FString TrackColor;
+				if (ControlObj->TryGetStringField(TEXT("trackColor"), TrackColor))
+				{
+					bool bOkColor = false;
+					const FLinearColor Color = ParseColor(TrackColor, bOkColor);
+					if (!bOkColor)
+					{
+						OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s bad trackColor '%s'"), *NodePath, *TrackColor);
+						return false;
+					}
+					Style.BackgroundImage.TintColor = FSlateColor(Color);
+				}
+				Progress->WidgetStyle = Style;
+			}
+			else
+			{
+				UE_LOG(LogTemp, Warning, TEXT("TSX2UMG: %s FCoreStyle has no WhiteBrush, progress bar keeps the engine skin"), *NodePath);
+			}
+		}
+
 		double Percent = 0.0;
 		if (ControlObj->TryGetNumberField(TEXT("percent"), Percent))
 		{
@@ -972,10 +1109,27 @@ bool FTSX2UMGBuilder::ApplyControl(UWidget* Widget, const FString& Type, const T
 	}
 	else if (USpinBox* Spin = Cast<USpinBox>(Widget))
 	{
-		double Value = 0.0, Min = 0.0, Max = 0.0;
+		double Value = 0.0, Min = 0.0, Max = 0.0, Digits = 0.0;
 		if (ControlObj->TryGetNumberField(TEXT("min"), Min)) { Spin->SetMinValue(static_cast<float>(Min)); }
 		if (ControlObj->TryGetNumberField(TEXT("max"), Max)) { Spin->SetMaxValue(static_cast<float>(Max)); }
+		if (ControlObj->TryGetNumberField(TEXT("fractionalDigits"), Digits))
+		{
+			// USpinBox defaults to MinFractionalDigits == 1, which is why an integer value renders
+			// as "12.0". Setting both bounds is what makes "12" possible.
+			const int32 Fixed = FMath::Clamp(static_cast<int32>(Digits), 0, 10);
+			Spin->SetMinFractionalDigits(Fixed);
+			Spin->SetMaxFractionalDigits(Fixed);
+		}
 		if (ControlObj->TryGetNumberField(TEXT("value"), Value)) { Spin->SetValue(static_cast<float>(Value)); }
+	}
+	else if (USizeBox* SizeBox = Cast<USizeBox>(Widget))
+	{
+		// Slate honours an override only when its bOverride_ flag is set; the setters do both.
+		double Override = 0.0;
+		if (ControlObj->TryGetNumberField(TEXT("widthOverride"), Override)) { SizeBox->SetWidthOverride(static_cast<float>(Override)); }
+		if (ControlObj->TryGetNumberField(TEXT("heightOverride"), Override)) { SizeBox->SetHeightOverride(static_cast<float>(Override)); }
+		if (ControlObj->TryGetNumberField(TEXT("minWidthOverride"), Override)) { SizeBox->SetMinDesiredWidth(static_cast<float>(Override)); }
+		if (ControlObj->TryGetNumberField(TEXT("minHeightOverride"), Override)) { SizeBox->SetMinDesiredHeight(static_cast<float>(Override)); }
 	}
 	return true;
 }

@@ -28,7 +28,7 @@ const CONTAINERS = new Set([
 /** Content widgets: exactly one child. */
 const SINGLE_CONTAINERS = new Set(['SizeBox', 'ScaleBox', 'Border', 'ScrollBox', 'Button', 'CheckBox']);
 
-const LEAVES = new Set(['Image', 'TextBlock', 'RichTextBlock', 'ProgressBar', 'Slider', 'SpinBox', 'Spacer']);
+const LEAVES = new Set(['Image', 'TextBlock', 'RichTextBlock', 'ProgressBar', 'Slider', 'SpinBox', 'Spacer', 'UserWidgetRef']);
 
 const ALL = new Set([...CONTAINERS, ...SINGLE_CONTAINERS, ...LEAVES]);
 
@@ -174,6 +174,33 @@ function checkWidget(widget: WidgetNode, parentType: string | undefined, sibling
 		}
 	} else if (widget.text) {
 		issues.push({ code: 'E_IR_SCHEMA', path, message: `'text' is only valid on <text>/<richtext>, got ${widget.type}` });
+	}
+
+	if (widget.type === 'UserWidgetRef') {
+		// A component reference is a *page name*, never an asset path. Anything that is not a bare
+		// identifier would either leak the baked location into the source or, worse, let an author
+		// point at an arbitrary WBP that the pipeline then cannot rehearse in the preview.
+		if (typeof widget.ref !== 'string' || !NAME_RE.test(widget.ref)) {
+			issues.push({ code: 'E_IR_REF', path, message: `<wbp> needs ref="<ComponentName>" (a page name, got '${String(widget.ref)}')` });
+		}
+		if (widget.children && widget.children.length) {
+			issues.push({ code: 'E_IR_SCHEMA', path, message: '<wbp> takes no children in v1: a sub-widget instance cannot host designer-time content' });
+		}
+		if (widget.text || widget.brush || widget.control) {
+			issues.push({ code: 'E_IR_SCHEMA', path, message: '<wbp> only accepts name/ref/slot/style' });
+		}
+		// A sub-widget instance has no desired size of its own: its tree is a canvas that fills
+		// whatever rect the slot hands it. Boxes that lay children out at their *desired* size
+		// therefore give it 0x0 and everything inside overlaps at the origin. Canvas slots, Overlay,
+		// Border/ScrollBox/Button (Fill) and a SizeBox with an explicit size all work.
+		const noDesiredSizeParents = new Set(['VerticalBox', 'HorizontalBox', 'WrapBox', 'GridPanel', 'UniformGridPanel']);
+		if (parentType && noDesiredSizeParents.has(parentType)) {
+			issues.push({
+				code: 'E_IR_REF',
+				path,
+				message: `<wbp> under ${parentType} would be laid out at 0x0 (a sub-widget has no desired size); wrap it in <sizebox width height> or move it to a canvas slot`,
+			});
+		}
 	}
 
 	if (widget.type === 'Image') {
