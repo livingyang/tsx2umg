@@ -71,6 +71,19 @@ const GAPS: Record<string, string[]> = {
 	],
 	'stat-card': ['组件自渲染；进度条轨道色与文字度量与页面内实例一致'],
 	'stat-pair': ['两个 StatCard 并排，右卡进度条填充比例不同（样例数据差异，不是渲染差异）'],
+	'anchor-probe': [
+		'这一页只放五个 20×20 实心块，两引擎两通道都是 0.00 / 0.00%：渲染目标、DPI、根内缩精确，1 设计像素 = 1 图像像素',
+		'剖面空白与位移 (0,0) 是预期结果，不是漏测',
+	],
+	'text-probe': [
+		'残差只剩字形栅格化：UMG 字形起点与浏览器差 0–1px，但字形框小 2–5%（Slate hinting vs 浏览器栅格）',
+		'页面级「整体最优位移」是把文字边缘蹭齐的副产品，没有几何意义',
+	],
+	'nine-slice': [
+		'`brush.margin` 是纹理比例（0–1）：0.25 在 64px 图上就是 16px 角，角尺寸不随控件缩放',
+		'下方 PlainStretch 是故意不带 `drawAs` 的整图拉伸对照，四角糊掉是正确结果',
+		'预览用 `-webkit-mask-box-image` 切片：Chromium/WebKit 能上色，其它浏览器降级到 `border-image`，几何对但 tint 丢',
+	],
 };
 
 /** `build/components/<slug>.ir.json` wins for components; `build/<slug>.ir.json` for pages. */

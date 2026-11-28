@@ -153,6 +153,9 @@ bun test; bunx tsc --noEmit
 
 **已知未做**
 
+- **`<border>` 的 `drawAs`/`margin` 被烘焙器静默忽略**：`ApplyBrush` 只在 `Image` 分支设 DrawAs/Margin，`<border brush drawAs="box">` 写了不生效、也不报错。收口选项（`check` 报错 / 补 C++ / 只写进 known gap）见 ROADMAP P0.3；在此之前九宫格卡片一律用 `<image>`。
+- **预览九宫格走 `-webkit-mask-box-image`**：Chromium/WebKit 拿得到 tint，其它浏览器降级 `border-image`（几何对、颜色丢）。`drawAs="border"`（边平铺、中间空）在预览里没有可上色的等价写法，`check` 只发 `W_IR_SCHEMA`。
+- **控件小于 2×角像素时的角钳制**：CSS 与 Slate 各自钳，语义尚未对齐，也没有用例覆盖。
 - 字体子集化（现在整字体导入；换成 Noto Sans SC 这类 CJK 会有 10MB+ 资产）；OFL 许可文本尚未随仓库。
 - **5.0–5.6（G2）与 5.9 未适配**：G2 仍在 Compat 里 `#error`；4.27（G1）已适配并验收。
 - 消费侧未接：`puerts-web` 还没改成 submodule 消费该插件，两仓文档未去重。
@@ -203,7 +206,8 @@ bun test; bunx tsc --noEmit
 
 ## 8. 索引
 
-- 设计契约：`docs/web-to-umg-design.md`（IR schema、slot 规范、字体契约、三条截图通道、§10.4.1 实测记录）
+- 设计契约：`docs/web-to-umg-design.md`（IR schema、slot 规范、字体契约、三条截图通道、§7.2.1 九宫格、§10.4.1 实测记录）
+- 下一步计划与判据：`docs/ROADMAP.md`（P0 收口 / P1 产品面 / P2 需新架构 / 明确不做的事）
 - 竞品与差异：`docs/landscape.md`（结论：概念层无空白，**没有项目用 TSX 当作者层**）
 - 提取与仓库重排：`docs/extraction-plan.md`、`docs/PROVENANCE.md`
 - 参考实现（只读，不依赖）：`C:\Program Files\Epic Games\UE_5.0\Engine\Plugins\Marketplace\PSD2UMG\Source\PSD2UMG\Private\PSD2UMGCacheFactory.cpp`
@@ -212,7 +216,7 @@ bun test; bunx tsc --noEmit
 
 ## 9. 接手后第一步建议
 
-§6 里"偏移 / 宽度 / 按钮 tint / 字体度量 / grid 尺寸 / scroll 裁切"六条已全部关闭，不必再复现。下一步优先级：① 把 `verify` 的比对量化（`metrics.json`：bbox 偏差 / SSIM / ΔE），当前只有人看叠图；② 决定 checkbox/slider 是否也走 flat brush 自绘（现在唯一还看得出外观差的一档）；③ 再往上才是 `list/tile/tree`（需要 entry widget + 运行时数据源，纯烘焙给不出）。
+§6 里"偏移 / 宽度 / 按钮 tint / 字体度量 / grid 尺寸 / scroll 裁切"六条已全部关闭，不必再复现。下一步的优先级、判据、以及"不要做的事"已单独成文：**[docs/ROADMAP.md](ROADMAP.md)**。一句话版：先推未推送的提交，再给 `CheckBox`/`Slider`/`SpinBox` 换 flat brush（画廊那 6.98% 是唯一肉眼可见的账），然后才谈子 WBP 参数、纹理压缩、子集化；`list/tile/tree` 与 G2 适配留到功能面冻结之后。
 
 ---
 

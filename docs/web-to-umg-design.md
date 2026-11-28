@@ -45,8 +45,7 @@ ui-src/
 │   └── hud.umg.tsx
 ├── assets/
 │   ├── images/
-│   │   ├── main_bg.png
-│   │   ├── main_bg.png.meta.json  # 九宫格 margin / 导入设置覆盖
+│   │   ├── main_bg.png            # 单图；九宫格 margin 不在图里，写在 TSX 的 brush
 │   │   └── btn_normal.png
 │   └── fonts/
 │       └── SourceHanSansCN-Regular.ttf
@@ -93,9 +92,9 @@ ui-src/
 | 创建 WBP 资产 | `UWidgetBlueprintFactory` + `IAssetTools::CreateAsset` | 中：commandlet 下要防弹窗；不稳时退化为"复制空白模板 WBP" |
 | 导入纹理 / 字体 | `UAssetImportTask` + `IAssetTools::ImportAssetTasks` | 中：`Factory` / `Options` 字段在 4.x 与 5.x 有差异 → **导入后改纹理属性再存**，不依赖工厂选项 |
 | 加控件 | `WidgetTree->ConstructWidget<T>(Class, Name)`，`Panel->AddChild` | 低：模板函数 C++ 直接用（5.7 已核实签名） |
-| 设 Slot | `UCanvasPanelSlot::SetLayout(FAnchorData)` 一次到位；Box/Overlay 用 `SetPadding/SetSize/SetHorizontalAlignment` | 低（5.7 已核实 `SetLayout` 存在）；4.27 需确认 |
+| 设 Slot | `UCanvasPanelSlot::SetLayout(FAnchorData)` 一次到位；Box/Overlay 用 `SetPadding/SetSize/SetHorizontalAlignment` | 低（5.7 / 4.27.2 均已核实 `SetLayout` 存在） |
 | 生成控件变量 | 5.7+：`UWidgetBlueprint::OnVariableAdded(FName)` + `WidgetVariableNameToGuidMap`；**5.0 无此 API**（`WidgetTree` 在 `UnrealEd/BaseWidgetBlueprint.h`） | **高**：三套写法，必须分代处理（见 §3.3） |
-| 九宫格 | `FSlateBrush::Margin`（5.7 已核实为 `FMargin`；4.27 需确认类型） | 中 |
+| 九宫格 | `FSlateBrush::Margin`（4.27.2 / 5.7 均已核实为 `FMargin`，且都是**纹理比例 0–1**，见 §7.2.1） | 中：像素写法会静默炸（四角糊满、中间消失），`check` 已拦 |
 | 编译 | `FKismetEditorUtilities::CompileBlueprint(BP, SkipSave)` | 低 |
 | 保存包 | **`UEditorAssetLibrary::SaveLoadedAsset`**（不要直接调 `UPackage::SavePackage`） | 高：`SavePackage` 签名在 5.0 大改过，包装函数能躲掉 |
 | IR 解析 / 报告 | `Json` + `JsonUtilities`（`FJsonObjectConverter`）+ `FFileHelper` | 低（4.27 起就有） |
@@ -549,7 +548,7 @@ warnings 不阻断（但也进报告）：非 2 的幂纹理、超过 2048 的�
 
 - 走 `UAssetImportTask`（`Filename` / `DestinationPath` / `DestinationName` / `Automated=true` / `ReplaceExisting=true`）→ `IAssetTools::ImportAssetTasks`；
 - 统一导入设置：`TextureGroup=UI`、`MipGenSettings=NoMipmaps`、`CompressionSettings=TC_UserInterface2D`、`SRGB=true`、关闭流送；
-- 九宫格信息**不写进纹理设置**，写进 `.meta.json` → 由烘焙器塞进 `FSlateBrush::Margin`；
+- 九宫格信息**不写进纹理设置、也不写 `.meta.json`**：它就是 TSX 里的 `brush={{ image, drawAs:"box", margin:[…] }}`，跟着 IR 一起走（`margin` 是纹理比例 0–1，见 §7.2.1），这样同一份 IR 才能同时驱动烘焙和 Web 预览；纹理资产本身只承担像素内容与导入设置；
 - 命名规则：相对路径扁平化 + 类型前缀，`assets/images/btn_normal.png` → `<Out>/MainMenu/T_BtnNormal`（`Out` 默认 `/Game/Generated/UI`，可用 `-Out` 覆盖）；同图跨页面共用则提到公共目录（按哈希去重，manifest 记录归属页面）；
 - 尺寸校验：非 2 的幂、超大图（>2048）在 lint 里给出警告并建议合图。
 
@@ -822,7 +821,7 @@ Plugins/TSX2UMG/
 | 网页里的效果 | 处理方式 |
 |---|---|
 | `box-shadow`、`filter: blur`、`linear-gradient`、`mix-blend-mode`、`mask` | 导出时展平成 PNG，TSX 里只当一个 `Img` |
-| 圆角卡片、按钮三态、分隔线 | 九宫格切图 + `.meta.json` 写 `margin`，走 `FSlateBrush::Margin` |
+| 圆角卡片、按钮三态、分隔线 | 九宫格切图 + TSX `drawAs="box"` + `margin`（纹理比例），走 `FSlateBrush::Margin`；Web 预览用同一份 IR 切同一张图 |
 | 纯色块、纯色描边、文本 | 原生 `Image`/`Border`/`Text`，可无损 |
 
 **③ 字体必须落地成 ttf**
@@ -982,6 +981,9 @@ build/shots/<引擎>/{web,umg}_<slug>.png  →  docs/previews/<引擎>/<slug>/{w
 | 11 | 使用者是 Agent：必须有 `new` / `check` / `dev` 三段不依赖 UE 的闭环，错误输出为机器可读 JSON | §10.2 |
 | 12 | 插件放 `Plugins/TSX2UMG`（`Host/Host.uproject` 通过 junction 引用） | 需求方确认 |
 | 13 | M0 验收范围 = **Canvas + Image + Text + Button + VBox** 五类 | 需求方确认（覆盖 Slot/文本/九宫格/交互标记） |
+| 14 | 九宫格 `margin` = **纹理比例（0–1）**；角尺寸 = 比例 × 纹理边像素，且不随控件尺寸缩放 | 4.27.2 / 5.7 九格探针实测（§7.2.1） |
+| 15 | **不实现 `radius` 圆角属性**：圆角/描边一律九宫格贴图；纯色块直接用 `<border>` 的纯色 brush，九宫格用 `<image drawAs="box">`，由作者在 TSX 里自选 | 需求方明确；4.27 无 `OutlineSettings`/`RoundedBox`，5.x 原生圆角会造成两代观感不一致 |
+| 16 | Web 预览必须与 UMG **像素级对齐**，且作为验收用例固化：`examples/nine-slice.umg.tsx` 进 `accept` 基线（0.34/255，>8 阈值 0.70%，两引擎一致） | 需求方明确「九宫格在 web 端效果要和 UE 一致」 |
 
 ### 12.2 开工前确认（已全部关闭）
 
@@ -996,7 +998,7 @@ A / B / C 三项已定：A 按默认 → 见 12.1 第 12 条；B → 手工区�
 
 ### 12.4 可以晚点再说
 
-- **对外支持范围怎么承诺**：`.uplugin` 里写"5.7/5.0 已验证、4.27 与 5.9 待验证"，还是干脆只标"5.0+"。
+- **对外支持范围怎么承诺**：`.uplugin` 里写"4.27.2 与 5.7 已验证、5.0–5.6 与 5.9 待适配"，还是干脆只标"4.27+"。当前实测口径：4.27.2 + 5.7 双引擎全验收，G2（5.0–5.6）仍在 Compat 里 `#error`。
 - **是否需要 UMG → IR 反向**（把手工 WBP 导回模板）。不需要的话，IR 就不为"可逆"做任何妥协。
 - **图集/合图**：M3 再谈，M1–M2 按单图走。
 
@@ -1007,7 +1009,7 @@ A / B / C 三项已定：A 按默认 → 见 12.1 第 12 条；B → 手工区�
 可考虑的三个"点"（按强度排序）：
 
 1. **分代适配式资产烘焙**：同一份 IR 在 4.27 / 5.0–5.6 / 5.7–5.9 三代 UMG API 上产出一致资产，兼容实现由编译期分层选择——这是"跨版本自动生成引擎原生控件资产"的具体技术手段，最像"技术方案"。
-2. **资产注入流程**：九宫格边距等本不属于纹理设置的信息，经元数据随烘焙注入 `FSlateBrush`，同时完成纹理导入与属性后处理（`TextureGroup` / `NoMipmaps` / `TC_UserInterface2D`）。
+2. **跨端一致的刷子语义**：九宫格/描边语义在 IR 层声明（`margin` 为纹理比例，映射到 `FSlateBrush::Margin`），同一份 IR 既驱动引擎原生烘焙，也驱动 Web 端等价渲染（颜色走 `background-color`、几何走 mask 九宫格，切片按纹理像素换算），并有像素级验收门禁固化；顺带完成纹理导入与属性后处理（`TextureGroup` / `NoMipmaps` / `TC_UserInterface2D`）。
 3. **增量与指纹拒绝覆盖**：基于 manifest 指纹判定"生成资产是否被人工改动"，不匹配即拒绝覆盖——偏软件管理规则，单独申请价值弱，适合作为从属权项。
 
 不建议单独申请的：TSX 标签白名单本身（属"智力活动规则/信息表达"，纯规则难以构成技术方案）、生成区目录约定（管理约定）。

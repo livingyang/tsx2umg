@@ -36,7 +36,7 @@ docs/index.html         generated comparison viewer (`bun run site`), docs/previ
 
 ## Requirements
 
-- Unreal Engine editor: **4.27 (4.27.2) is the verified daily-dev target**; 5.7 keeps its code path but the host project is pinned to 4.27. 5.0–5.6 / 5.9 are not adapted (see design doc §3.3)
+- Unreal Engine editor: **4.27 (4.27.2)** and **5.7** are both verified end-to-end, each with its own host project (`Host/` → 4.27, `Host57/` → 5.7). 5.0–5.6 / 5.9 are not adapted (see design doc §3.3)
 - Visual Studio 2022 works for 4.27 as-is (verified with MSVC 14.43 — only a "newer than VS2019" warning)
 - [Bun](https://bun.sh) ≥ 1.3 for the author-side toolchain
 
@@ -59,7 +59,7 @@ Baking needs an engine and a project. First make the repo-root plugin visible to
 ```bash
 pwsh scripts/link-host.ps1        # Windows
 ./scripts/link-host.sh           # macOS / Linux
-pwsh scripts/make-fixtures.ps1   # optional: gradient PNG + local TTF -> build/art
+pwsh scripts/make-fixtures.ps1   # optional: gradient PNG + 9-slice card PNG + local TTF -> build/art
 ```
 
 Then discovery, not configuration:
@@ -94,7 +94,7 @@ minimises the difference — a large drop means the whole page is offset, a smal
 difference is local. Every page also carries its known gaps, and the baseline numbers from build time
 are shown next to the live measurement.
 
-`bun run accept` is the gate: it re-renders the five acceptance pages on both channels, rebuilds the
+`bun run accept` is the gate: it re-renders the eight acceptance pages on both channels, rebuilds the
 site from those screenshots, and asserts each page against `tools/tsx2umg/accept-baseline.json`
 (`mean` and `>threshold` share, plus a small cross-machine tolerance). Any structural change — a
 widget that moved, a rescaled font, a changed brush — pushes past the tolerance and the command
@@ -122,13 +122,17 @@ Working today: TSX → IR → WBP bake, texture/font import (CJK renders correct
 
 Known gaps: `CheckBox`/`Slider` keep the engine's default Slate skin (behaviour matches, look does not); `<richtext>` needs an explicit `font` (no Slate fallback face, and no inline markup without a style row set); sub-widget instances cannot take blueprint-variable props yet; `list/tile/tree/combo/retainer/blur` are still out of the whitelist (the first three need an entry widget and a runtime item source, which offline baking cannot provide); `Overlay` layers intentionally overlap; compression strategy for imported textures; `-Force` fingerprint check; channel for 4.27 / 5.0–5.6 / 5.9.
 
+Brush gaps worth knowing before you author art: nine-slice lives in `brush.margin`, which is a **texture fraction (0–1)** — `0.25` on a 64px texture is a 16px corner, `16` silently saturates Slate's UV math (four corners flood the widget, the middle disappears); `drawAs="border"` gets baked but has no tintable CSS equivalent, so `check` reports it as a non-fatal `W_IR_SCHEMA`; the preview's nine-slice path is `-webkit-mask-box-image`, so non-Chromium browsers fall back to `border-image` (geometry holds, tint does not); a `<border>` brush with `drawAs`/`margin` is still ignored by the baker — nine-slice cards go on `<image>`.
+
 Layout parity used to be "close but not equal"; the 2026-11-28 pass closed the long-standing deltas (canvas offset semantics — `UCanvasPanelSlot` stores width/height, not right/bottom edges; vbox child width; button tint — `SetBackgroundColor` is a multiplier over a gradient brush; font metrics — `FSlateFontInfo::Size` is points, not pixels) and made progress bars and buttons draw from flat brushes so 4.27 and 5.x bake the same look. Remaining per-pixel distance is text antialiasing plus the two engine-skin widgets (`CheckBox`, `Slider`).
 
-Measured at full resolution, threshold 8, five pages × two engines: `main-menu` 1.48/255 (1.31% of pixels off), `component-host` 6.66 (5.19%), `controls-gallery` 6.74 (6.98%), and the two component pages `stat-card` 9.90 (8.56%) / `stat-pair` 9.73 (8.41%). The 4.27 and 5.7 numbers differ only in the second decimal — the residual gap is web-vs-UMG text/shape rendering, not engine-vs-engine drift.
+Measured at full resolution, threshold 8, eight pages × two engines: `main-menu` 1.48/255 (1.31% of pixels off), `component-host` 6.66 (5.19%), `controls-gallery` 6.74 (6.98%), `nine-slice` 0.34 (0.70%), and the two component pages `stat-card` 9.90 (8.56%) / `stat-pair` 9.73 (8.41%), with the two probes at 0.00 (0.00%) and 3.12 (1.96%). The 4.27 and 5.7 numbers differ only in the second decimal — the residual gap is web-vs-UMG text/shape rendering, not engine-vs-engine drift.
 
 Where that residual comes from is no longer a guess: `examples/anchor-probe.umg.tsx` puts five solid squares at exactly known canvas rects and measures **0.00 / 0.00%** on both channels and both engines, so the render target, the DPI scale and the root inset are exact — one design pixel is one image pixel. The difference is glyph rasterization: `examples/text-probe.umg.tsx` (text only) measures 3.12 / 1.96%, and per-string measurement shows UMG glyphs start within 0-1px of the browser's but are **2–5% smaller** (Slate's hinting vs the browser's raster). A page-level best-shift of (8,4) is text edges chasing each other, not a translation. Comparing the 4.27 and 5.7 UMG renders directly gives mean 0.000–0.128.
 
-Pick up from [docs/HANDOFF.md](docs/HANDOFF.md) — it lists exact commands, engine API facts, and the "do not retry" list.
+Nine-slice is measured too, not eyeballed: `examples/nine-slice.umg.tsx` puts one 64px rounded card texture at four widget sizes (180×90 / 260×250 / 420×60 / 420×80) in four tints, plus a plain-stretch control, and lands at **0.34 / 0.70%** — identical on 4.27 and 5.7. Corners stay 16px at every size, in both the UMG bake and the browser preview, because both consume the same fraction-to-pixel conversion.
+
+Pick up from [docs/HANDOFF.md](docs/HANDOFF.md) — it lists exact commands, engine API facts, and the "do not retry" list; [docs/ROADMAP.md](docs/ROADMAP.md) is the prioritised list of what is left.
 
 ## License
 

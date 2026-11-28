@@ -49,8 +49,7 @@
 │   └── hud.umg.tsx
 ├── assets/
 │   ├── images/
-│   │   ├── main_bg.png
-│   │   ├── main_bg.png.meta.json  # 九宫格 margin / 导入设置覆盖
+│   │   ├── main_bg.png            # 单图；九宫格 margin 不在图里，写在 TSX 的 brush
 │   │   └── btn_normal.png
 │   └── fonts/
 │       └── SourceHanSansCN-Regular.ttf
@@ -71,7 +70,7 @@
 <ol><li><strong>控件树只能由编辑器 API 构造</strong>：<code>UWidgetTree::ConstructWidget</code> + 父容器 <code>AddChild</code> + Slot 设值，接口都在 editor-only 模块（<code>UMGEditor</code> / <code>UMG</code>）。</li><li><strong>运行时构造不可行</strong>：拼装 <code>UWidgetTree</code> 与 SWidget 需要 Slate 层能力，且违背&quot;运行时零感知&quot;，排除。</li><li><strong>纯 Python 做不到</strong>（调研已核实）：<code>unreal.WidgetTree</code> 是空壳、<code>WidgetBlueprint</code> 只暴露元数据、<code>ConstructWidget</code> 是模板函数无法反射。所以 Python 至多当&quot;触发器&quot;，而触发器对我们没有价值——它只是把同一件事拆到两种语言里。</li></ol>
 <p>因此定稿：<strong>所有步骤都在 C++ 插件里完成，入口是 Commandlet（无头）+ 编辑器 Tools 菜单（本地）</strong>。不引入 Python Editor Script Plugin、不引入第三方插件。</p>
 <h3>3.2 各步骤的 C++ 实现与版本风险</h3>
-<table><thead><tr><th>步骤</th><th>C++ 实现</th><th>版本风险</th></tr></thead><tbody><tr><td>创建 WBP 资产</td><td><code>UWidgetBlueprintFactory</code> + <code>IAssetTools::CreateAsset</code></td><td>中：commandlet 下要防弹窗；不稳时退化为&quot;复制空白模板 WBP&quot;</td></tr><tr><td>导入纹理 / 字体</td><td><code>UAssetImportTask</code> + <code>IAssetTools::ImportAssetTasks</code></td><td>中：<code>Factory</code> / <code>Options</code> 字段在 4.x 与 5.x 有差异 → <strong>导入后改纹理属性再存</strong>，不依赖工厂选项</td></tr><tr><td>加控件</td><td><code>WidgetTree-&gt;ConstructWidget&lt;T&gt;(Class, Name)</code>，<code>Panel-&gt;AddChild</code></td><td>低：模板函数 C++ 直接用（5.7 已核实签名）</td></tr><tr><td>设 Slot</td><td><code>UCanvasPanelSlot::SetLayout(FAnchorData)</code> 一次到位；Box/Overlay 用 <code>SetPadding/SetSize/SetHorizontalAlignment</code></td><td>低（5.7 已核实 <code>SetLayout</code> 存在）；4.27 需确认</td></tr><tr><td>生成控件变量</td><td>5.7+：<code>UWidgetBlueprint::OnVariableAdded(FName)</code> + <code>WidgetVariableNameToGuidMap</code>；<strong>5.0 无此 API</strong>（<code>WidgetTree</code> 在 <code>UnrealEd/BaseWidgetBlueprint.h</code>）</td><td><strong>高</strong>：三套写法，必须分代处理（见 §3.3）</td></tr><tr><td>九宫格</td><td><code>FSlateBrush::Margin</code>（5.7 已核实为 <code>FMargin</code>；4.27 需确认类型）</td><td>中</td></tr><tr><td>编译</td><td><code>FKismetEditorUtilities::CompileBlueprint(BP, SkipSave)</code></td><td>低</td></tr><tr><td>保存包</td><td><strong><code>UEditorAssetLibrary::SaveLoadedAsset</code></strong>（不要直接调 <code>UPackage::SavePackage</code>）</td><td>高：<code>SavePackage</code> 签名在 5.0 大改过，包装函数能躲掉</td></tr><tr><td>IR 解析 / 报告</td><td><code>Json</code> + <code>JsonUtilities</code>（<code>FJsonObjectConverter</code>）+ <code>FFileHelper</code></td><td>低（4.27 起就有）</td></tr></tbody></table>
+<table><thead><tr><th>步骤</th><th>C++ 实现</th><th>版本风险</th></tr></thead><tbody><tr><td>创建 WBP 资产</td><td><code>UWidgetBlueprintFactory</code> + <code>IAssetTools::CreateAsset</code></td><td>中：commandlet 下要防弹窗；不稳时退化为&quot;复制空白模板 WBP&quot;</td></tr><tr><td>导入纹理 / 字体</td><td><code>UAssetImportTask</code> + <code>IAssetTools::ImportAssetTasks</code></td><td>中：<code>Factory</code> / <code>Options</code> 字段在 4.x 与 5.x 有差异 → <strong>导入后改纹理属性再存</strong>，不依赖工厂选项</td></tr><tr><td>加控件</td><td><code>WidgetTree-&gt;ConstructWidget&lt;T&gt;(Class, Name)</code>，<code>Panel-&gt;AddChild</code></td><td>低：模板函数 C++ 直接用（5.7 已核实签名）</td></tr><tr><td>设 Slot</td><td><code>UCanvasPanelSlot::SetLayout(FAnchorData)</code> 一次到位；Box/Overlay 用 <code>SetPadding/SetSize/SetHorizontalAlignment</code></td><td>低（5.7 / 4.27.2 均已核实 <code>SetLayout</code> 存在）</td></tr><tr><td>生成控件变量</td><td>5.7+：<code>UWidgetBlueprint::OnVariableAdded(FName)</code> + <code>WidgetVariableNameToGuidMap</code>；<strong>5.0 无此 API</strong>（<code>WidgetTree</code> 在 <code>UnrealEd/BaseWidgetBlueprint.h</code>）</td><td><strong>高</strong>：三套写法，必须分代处理（见 §3.3）</td></tr><tr><td>九宫格</td><td><code>FSlateBrush::Margin</code>（4.27.2 / 5.7 均已核实为 <code>FMargin</code>，且都是<strong>纹理比例 0–1</strong>，见 §7.2.1）</td><td>中：像素写法会静默炸（四角糊满、中间消失），<code>check</code> 已拦</td></tr><tr><td>编译</td><td><code>FKismetEditorUtilities::CompileBlueprint(BP, SkipSave)</code></td><td>低</td></tr><tr><td>保存包</td><td><strong><code>UEditorAssetLibrary::SaveLoadedAsset</code></strong>（不要直接调 <code>UPackage::SavePackage</code>）</td><td>高：<code>SavePackage</code> 签名在 5.0 大改过，包装函数能躲掉</td></tr><tr><td>IR 解析 / 报告</td><td><code>Json</code> + <code>JsonUtilities</code>（<code>FJsonObjectConverter</code>）+ <code>FFileHelper</code></td><td>低（4.27 起就有）</td></tr></tbody></table>
 <p>一句话原则：<strong>凡是&quot;引擎改过签名&quot;的 API，都走一层我们自己的包装；凡是&quot;业务逻辑&quot;，都不碰引擎内部结构。</strong></p>
 <h3>3.3 4.27 → 5.9 的跨版本策略：一套代码 + 集中式条件编译，不锁版本号</h3>
 <p><strong>插件本身不声明引擎版本。</strong> <code>.uplugin</code> 里<strong>不写 <code>EngineVersion</code></strong>——这个字段一填，Launcher/编辑器就会把它当成&quot;需要那个版本&quot;，换引擎就报不匹配；也不写 <code>ExplicitlyLoaded</code>。只保留真正必要的键：<code>FileVersion</code>、<code>Version</code>、<code>VersionName</code>、<code>FriendlyName</code>、<code>Description</code>、<code>Category</code>、<code>CreatedBy</code>、<code>CanContainContent: false</code>、<code>Modules</code>（<code>Type: Editor</code>、<code>LoadingPhase: PostEngineInit</code>）。</p>
@@ -261,7 +260,7 @@ btn.OnClicked.Add(() =&gt; startGame());</code></pre>
 <hr>
 <h2>8. 资产导入流水线</h2>
 <h3>8.1 图片</h3>
-<ul><li>走 <code>UAssetImportTask</code>（<code>Filename</code> / <code>DestinationPath</code> / <code>DestinationName</code> / <code>Automated=true</code> / <code>ReplaceExisting=true</code>）→ <code>IAssetTools::ImportAssetTasks</code>；</li><li>统一导入设置：<code>TextureGroup=UI</code>、<code>MipGenSettings=NoMipmaps</code>、<code>CompressionSettings=TC_UserInterface2D</code>、<code>SRGB=true</code>、关闭流送；</li><li>九宫格信息<strong>不写进纹理设置</strong>，写进 <code>.meta.json</code> → 由烘焙器塞进 <code>FSlateBrush::Margin</code>；</li><li>命名规则：相对路径扁平化 + 类型前缀，<code>assets/images/btn_normal.png</code> → <code>&lt;Out&gt;/MainMenu/T_BtnNormal</code>（<code>Out</code> 默认 <code>/Game/Generated/UI</code>，可用 <code>-Out</code> 覆盖）；同图跨页面共用则提到公共目录（按哈希去重，manifest 记录归属页面）；</li><li>尺寸校验：非 2 的幂、超大图（&gt;2048）在 lint 里给出警告并建议合图。</li></ul>
+<ul><li>走 <code>UAssetImportTask</code>（<code>Filename</code> / <code>DestinationPath</code> / <code>DestinationName</code> / <code>Automated=true</code> / <code>ReplaceExisting=true</code>）→ <code>IAssetTools::ImportAssetTasks</code>；</li><li>统一导入设置：<code>TextureGroup=UI</code>、<code>MipGenSettings=NoMipmaps</code>、<code>CompressionSettings=TC_UserInterface2D</code>、<code>SRGB=true</code>、关闭流送；</li><li>九宫格信息<strong>不写进纹理设置、也不写 <code>.meta.json</code></strong>：它就是 TSX 里的 <code>brush={{ image, drawAs:&quot;box&quot;, margin:[…] }}</code>，跟着 IR 一起走（<code>margin</code> 是纹理比例 0–1，见 §7.2.1），这样同一份 IR 才能同时驱动烘焙和 Web 预览；纹理资产本身只承担像素内容与导入设置；</li><li>命名规则：相对路径扁平化 + 类型前缀，<code>assets/images/btn_normal.png</code> → <code>&lt;Out&gt;/MainMenu/T_BtnNormal</code>（<code>Out</code> 默认 <code>/Game/Generated/UI</code>，可用 <code>-Out</code> 覆盖）；同图跨页面共用则提到公共目录（按哈希去重，manifest 记录归属页面）；</li><li>尺寸校验：非 2 的幂、超大图（&gt;2048）在 lint 里给出警告并建议合图。</li></ul>
 <h3>8.2 字体</h3>
 <ul><li><code>*.ttf</code> → 两个资产：<code>UFontFace</code>（<code>&lt;Name&gt;_Face</code>，inline 数据）+ <code>UFont</code>（<code>&lt;Name&gt;</code>，<code>FontCacheType=Runtime</code>，<code>CompositeFont.DefaultTypeface</code> 里放一条名为 <code>Regular</code> 的 <code>FTypefaceEntry</code>）。<code>UTextBlock</code> 只引用 <code>UFont</code>；</li><li><strong>两端同一份文件</strong>：manifest 里 <code>type: &quot;font&quot;</code> 的 <code>src</code> 同时是 web 预览的 <code>@font-face</code> 源和烘焙导入源，预览注册 <code>asset-&lt;Name&gt;</code> 字族，IR 的 <code>text.font</code> 指向同一个 slug。字形/字宽/行高因此天然一致；</li><li>浏览器与 Slate 的 hinting、抗锯齿不同，<strong>像素级不可能完全相同</strong>，验收基准是&quot;同字号下文本块外框尺寸与断行点一致&quot;，不做截图 diff；</li><li>中文字形不要预烘焙（几万字级别的离线缓存资产会很大），Slate 按需栅格化；</li><li>需要固定字形集（如英文数字 HUD）时才用 Offline 模式 + 显式子集，这是唯一可控性能的场景；</li><li>许可：只用 SIL OFL 字体（如 Noto Sans SC / Inter），随包附 OFL 文本；体积吃紧时在作者侧做字符集子集化，并把子集输入哈希写进 manifest。</li></ul>
 <h3>8.3 资源缺失 / 变更</h3>
@@ -457,7 +456,7 @@ M1 验收：§10.3 的 golden page 在 Web 与 UMG 双渲染通过四级阈值�
 | 网页里的效果 | 处理方式 |
 |---|---|
 | `box-shadow`、`filter: blur`、`linear-gradient`、`mix-blend-mode`、`mask` | 导出时展平成 PNG，TSX 里只当一个 `Img` |
-| 圆角卡片、按钮三态、分隔线 | 九宫格切图 + `.meta.json` 写 `margin`，走 `FSlateBrush::Margin` |
+| 圆角卡片、按钮三态、分隔线 | 九宫格切图 + TSX `drawAs=&quot;box&quot;` + `margin`（纹理比例），走 `FSlateBrush::Margin`；Web 预览用同一份 IR 切同一张图 |
 | 纯色块、纯色描边、文本 | 原生 `Image`/`Border`/`Text`，可无损 |
 
 **③ 字体必须落地成 ttf**
@@ -609,6 +608,9 @@ Figma 仍然可作为补充来源（客户给设计稿时），但同样要走 �
 | 11 | 使用者是 Agent：必须有 `new` / `check` / `dev` 三段不依赖 UE 的闭环，错误输出为机器可读 JSON | §10.2 |
 | 12 | 插件放 `Plugins/TSX2UMG`（`Host/Host.uproject` 通过 junction 引用） | 需求方确认 |
 | 13 | M0 验收范围 = **Canvas + Image + Text + Button + VBox** 五类 | 需求方确认（覆盖 Slot/文本/九宫格/交互标记） |
+| 14 | 九宫格 `margin` = **纹理比例（0–1）**；角尺寸 = 比例 × 纹理边像素，且不随控件尺寸缩放 | 4.27.2 / 5.7 九格探针实测（§7.2.1） |
+| 15 | **不实现 `radius` 圆角属性**：圆角/描边一律九宫格贴图；纯色块直接用 `&lt;border&gt;` 的纯色 brush，九宫格用 `&lt;image drawAs=&quot;box&quot;&gt;`，由作者在 TSX 里自选 | 需求方明确；4.27 无 `OutlineSettings`/`RoundedBox`，5.x 原生圆角会造成两代观感不一致 |
+| 16 | Web 预览必须与 UMG **像素级对齐**，且作为验收用例固化：`examples/nine-slice.umg.tsx` 进 `accept` 基线（0.34/255，&gt;8 阈值 0.70%，两引擎一致） | 需求方明确「九宫格在 web 端效果要和 UE 一致」 |
 
 ### 12.2 开工前确认（已全部关闭）
 
@@ -623,7 +625,7 @@ A / B / C 三项已定：A 按默认 → 见 12.1 第 12 条；B → 手工区�
 
 ### 12.4 可以晚点再说
 
-- **对外支持范围怎么承诺**：`.uplugin` 里写&quot;5.7/5.0 已验证、4.27 与 5.9 待验证&quot;，还是干脆只标&quot;5.0+&quot;。
+- **对外支持范围怎么承诺**：`.uplugin` 里写&quot;4.27.2 与 5.7 已验证、5.0–5.6 与 5.9 待适配&quot;，还是干脆只标&quot;4.27+&quot;。当前实测口径：4.27.2 + 5.7 双引擎全验收，G2（5.0–5.6）仍在 Compat 里 `#error`。
 - **是否需要 UMG → IR 反向**（把手工 WBP 导回模板）。不需要的话，IR 就不为&quot;可逆&quot;做任何妥协。
 - **图集/合图**：M3 再谈，M1–M2 按单图走。
 
@@ -634,7 +636,7 @@ A / B / C 三项已定：A 按默认 → 见 12.1 第 12 条；B → 手工区�
 可考虑的三个&quot;点&quot;（按强度排序）：
 
 1. **分代适配式资产烘焙**：同一份 IR 在 4.27 / 5.0–5.6 / 5.7–5.9 三代 UMG API 上产出一致资产，兼容实现由编译期分层选择——这是&quot;跨版本自动生成引擎原生控件资产&quot;的具体技术手段，最像&quot;技术方案&quot;。
-2. **资产注入流程**：九宫格边距等本不属于纹理设置的信息，经元数据随烘焙注入 `FSlateBrush`，同时完成纹理导入与属性后处理（`TextureGroup` / `NoMipmaps` / `TC_UserInterface2D`）。
+2. **跨端一致的刷子语义**：九宫格/描边语义在 IR 层声明（`margin` 为纹理比例，映射到 `FSlateBrush::Margin`），同一份 IR 既驱动引擎原生烘焙，也驱动 Web 端等价渲染（颜色走 `background-color`、几何走 mask 九宫格，切片按纹理像素换算），并有像素级验收门禁固化；顺带完成纹理导入与属性后处理（`TextureGroup` / `NoMipmaps` / `TC_UserInterface2D`）。
 3. **增量与指纹拒绝覆盖**：基于 manifest 指纹判定&quot;生成资产是否被人工改动&quot;，不匹配即拒绝覆盖——偏软件管理规则，单独申请价值弱，适合作为从属权项。
 
 不建议单独申请的：TSX 标签白名单本身（属&quot;智力活动规则/信息表达&quot;，纯规则难以构成技术方案）、生成区目录约定（管理约定）。
