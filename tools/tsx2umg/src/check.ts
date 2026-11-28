@@ -221,6 +221,16 @@ function checkWidget(widget: WidgetNode, parentType: string | undefined, sibling
 				message: `brush drawAs must be 'image' | 'box' | 'border', got ${String(drawAs)}`,
 			});
 		}
+		if (widget.type !== 'Image') {
+			// The baker applies DrawAs/Margin only to UImage (see TSX2UMGBuilder::ApplyBrush), so a
+			// <border> brush accepted here would bake as a plain stretch and look correct in the IR
+			// while being wrong in the engine.
+			issues.push({
+				code: 'E_IR_SCHEMA',
+				path,
+				message: `brush drawAs is only applied on <image>; use <image drawAs="box"> for nine-slice cards, or drop drawAs to keep a plain stretch`,
+			});
+		}
 		if ((drawAs === 'box' || drawAs === 'border') && !Array.isArray(widget.brush.margin)) {
 			issues.push({
 				code: 'E_IR_SCHEMA',
@@ -239,6 +249,13 @@ function checkWidget(widget: WidgetNode, parentType: string | undefined, sibling
 
 	if (Array.isArray(widget.brush?.margin)) {
 		const margin = widget.brush.margin;
+		if (widget.type !== 'Image') {
+			issues.push({
+				code: 'E_IR_SCHEMA',
+				path,
+				message: `brush margin is only applied on <image> (nine-slice); a <border> brush ignores it at bake time`,
+			});
+		}
 		// Slate feeds FSlateBrush::Margin into the 9-slice UV math directly, so the numbers are
 		// fractions of the texture, not pixels.
 		if (margin.length !== 4 || margin.some((value) => !Number.isFinite(Number(value)))) {

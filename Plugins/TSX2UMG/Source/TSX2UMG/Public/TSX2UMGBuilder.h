@@ -53,6 +53,9 @@ namespace TSX2UMG
 
 		/** Per-widget scalars (`control`): percent, value/min/max, index, padding, stretch, ... */
 		static bool ApplyControl(UWidget* Widget, const FString& Type, const TSharedPtr<FJsonObject>& ControlObj, const FString& NodePath, FString& OutError);
+
+		/** Flat-brush skins for the widgets whose engine skin is not reproducible from the IR. */
+		static void ApplyFlatSkin(UWidget* Widget);
 	};
 }
 

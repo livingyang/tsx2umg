@@ -354,6 +354,10 @@ UWidget* FTSX2UMGBuilder::BuildNode(UWidgetTree* Tree, const TSharedPtr<FJsonObj
 	}
 	Stats.Widgets++;
 
+	// Skins that the author cannot reach from the IR (and that the web preview mirrors in
+	// preview.ts) are applied before any authored prop, so `style.color` and `control.*` win.
+	ApplyFlatSkin(Widget);
+
 	const TSharedPtr<FJsonObject>* StyleObj = nullptr;
 	if (Node->TryGetObjectField(TEXT("style"), StyleObj) && StyleObj && StyleObj->IsValid())
 	{
@@ -629,9 +633,96 @@ bool FTSX2UMGBuilder::ApplySlot(UWidget* Child, UPanelSlot* Slot, const TSharedP
 	return true;
 }
 
-bool FTSX2UMGBuilder::ApplyStyle(UWidget* Widget, const TSharedPtr<FJsonObject>& StyleObj, const FString& NodePath, FString& OutError)
+namespace TSX2UMGSkin
 {
-	FString ColorValue;
+/** The engine's white brush copied and tinted; `Size` is the image size when it matters (marks). */
+FSlateBrush Flat(const FLinearColor& Color, const FVector2D& Size = FVector2D::ZeroVector)
+{
+	const FSlateBrush* White = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	FSlateBrush Brush = White ? *White : FSlateBrush();
+	Brush.DrawAs = ESlateBrushDrawType::Image;
+	Brush.TintColor = FSlateColor(Color);
+	if (Size.X > 0.0f || Size.Y > 0.0f)
+	{
+		Brush.ImageSize = Size;
+	}
+	return Brush;
+}
+
+// The tint has to be a linear colour (FLinearColor(FColor) is the sRGB -> linear conversion), so
+// author-facing hex goes through ParseColor instead of pasted float triples.
+FLinearColor Hex(const TCHAR* InHex)
+{
+	bool bOk = false;
+	const FLinearColor Color = ParseColor(InHex, bOk);
+	check(bOk);
+	return Color;
+}
+
+// Palette. The web preview carries the same hex literals in preview.ts (CheckBox/Slider/SpinBox
+// cases); change both or the acceptance pages report a tint difference.
+const FLinearColor CheckBoxOff = Hex(TEXT("#3A3A44"));
+const FLinearColor CheckBoxOn = Hex(TEXT("#6FB3FF"));
+const FLinearColor SliderTrack = Hex(TEXT("#3A3A44"));
+const FLinearColor SliderThumb = Hex(TEXT("#F2F2F5"));
+const FLinearColor SpinBoxFill = Hex(TEXT("#2A2A33"));
+}
+
+void FTSX2UMGBuilder::ApplyFlatSkin(UWidget* Widget)
+{
+	// CheckBox / Slider / SpinBox keep per-generation engine skins: 4.27 draws a small square
+	// check box and a square slider handle out of a bitmap skin, 5.x draws different ones, and none
+	// of it is reachable from the IR or reproducible in the web preview without shipping icon art.
+	// Both channels are pinned to one flat spec instead: a checkbox that only changes colour when
+	// checked (no tick glyph), a slider with a track and a square thumb (UMG has no "filled" segment,
+	// so the preview must not draw one), and a spin box with a flat background that keeps the engine
+	// arrows. See preview.ts `applyFlatSkins` for the same numbers.
+	if (UCheckBox* Check = Cast<UCheckBox>(Widget))
+	{
+		FCheckBoxStyle Style;
+		Style.CheckBoxType = ESlateCheckBoxType::CheckBox;
+		Style.UncheckedImage = TSX2UMGSkin::Flat(TSX2UMGSkin::CheckBoxOff, FVector2D(22.0f, 22.0f));
+		Style.UncheckedHoveredImage = TSX2UMGSkin::Flat(FMath::Lerp(TSX2UMGSkin::CheckBoxOff, FLinearColor::White, 0.12f), FVector2D(22.0f, 22.0f));
+		Style.UncheckedPressedImage = Style.UncheckedHoveredImage;
+		Style.CheckedImage = TSX2UMGSkin::Flat(TSX2UMGSkin::CheckBoxOn, FVector2D(22.0f, 22.0f));
+		Style.CheckedHoveredImage = TSX2UMGSkin::Flat(FMath::Lerp(TSX2UMGSkin::CheckBoxOn, FLinearColor::White, 0.12f), FVector2D(22.0f, 22.0f));
+		Style.CheckedPressedImage = Style.CheckedHoveredImage;
+		Style.UndeterminedImage = Style.UncheckedImage;
+		Style.UndeterminedHoveredImage = Style.UncheckedHoveredImage;
+		Style.UndeterminedPressedImage = Style.UncheckedPressedImage;
+		// 10px between the box and the label is the gap the preview draws.
+		Style.Padding = FMargin(0.0f, 0.0f, 10.0f, 0.0f);
+		Style.ForegroundColor = FSlateColor(FLinearColor::White);
+		Check->WidgetStyle = Style;
+	}
+	else if (USlider* Slider = Cast<USlider>(Widget))
+	{
+		FSliderStyle Style;
+		Style.NormalBarImage = TSX2UMGSkin::Flat(TSX2UMGSkin::SliderTrack, FVector2D(0.0f, 6.0f));
+		Style.HoveredBarImage = Style.NormalBarImage;
+		Style.DisabledBarImage = TSX2UMGSkin::Flat(FLinearColor(TSX2UMGSkin::SliderTrack.R, TSX2UMGSkin::SliderTrack.G, TSX2UMGSkin::SliderTrack.B, 0.4f), FVector2D(0.0f, 6.0f));
+		Style.NormalThumbImage = TSX2UMGSkin::Flat(TSX2UMGSkin::SliderThumb, FVector2D(18.0f, 18.0f));
+		Style.HoveredThumbImage = Style.NormalThumbImage;
+		Style.DisabledThumbImage = TSX2UMGSkin::Flat(FLinearColor(0.6f, 0.6f, 0.62f), FVector2D(18.0f, 18.0f));
+		Style.BarThickness = 6.0f;
+		Slider->WidgetStyle = Style;
+	}
+	else if (USpinBox* Spin = Cast<USpinBox>(Widget))
+	{
+		// Only the background is replaced: the arrow images stay the engine's, and the preview draws
+		// the same triangle glyphs. The editable text box inside keeps its own engine style, which is
+		// why the fill is kept close to the engine default (a light fill regressed here: the inner
+		// SEditableTextBox paints its own background on top).
+		FSpinBoxStyle Style = Spin->WidgetStyle;
+		Style.BackgroundBrush = TSX2UMGSkin::Flat(TSX2UMGSkin::SpinBoxFill);
+		Style.HoveredBackgroundBrush = Style.BackgroundBrush;
+		Style.ForegroundColor = FSlateColor(FLinearColor::White);
+		Spin->WidgetStyle = Style;
+	}
+}
+
+bool FTSX2UMGBuilder::ApplyStyle(UWidget* Widget, const TSharedPtr<FJsonObject>& StyleObj, const FString& NodePath, FString& OutError)
+{	FString ColorValue;
 	if (StyleObj->TryGetStringField(TEXT("color"), ColorValue))
 	{
 		bool bOk = false;

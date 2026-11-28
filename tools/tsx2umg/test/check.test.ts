@@ -99,4 +99,16 @@ describe('check/brush nine-slice', () => {
 		const issues = checkIr(imagePage({ image: "T_Card", drawAs: "border", margin: [0.25, 0.25, 0.25, 0.25] }));
 		expect(codes(issues)).toEqual(["W_IR_SCHEMA"]);
 	});
+
+	test("rejects drawAs/margin on a <border>, which the baker would silently stretch", () => {
+		const ir = base();
+		ir.root.children = [
+			{
+				slot: { anchors: [0, 0, 1, 1] },
+				widget: { type: "Border", name: "B", brush: { image: "T_Card", drawAs: "box", margin: [0.25, 0.25, 0.25, 0.25] } as never },
+			},
+		];
+		const issues = checkIr(ir);
+		expect(codes(issues).filter((code) => code === "E_IR_SCHEMA").length).toBeGreaterThanOrEqual(2);
+	});
 });

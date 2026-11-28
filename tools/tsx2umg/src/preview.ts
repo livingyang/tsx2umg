@@ -333,13 +333,14 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string, ctx: RenderC
 			);
 		}
 		case 'CheckBox': {
+			// Flat skin, one spec with the baker (see TSX2UMGBuilder::ApplyFlatSkin): a 22x22 square
+			// that only changes colour when checked. No tick glyph (that needs an imported texture),
+			// no border (4.27 has no outline on FSlateBrush), no corner radius.
 			const checked = widget.control?.checked === true;
-			const glyph = checked
-				? '<span style="color:#8fd3ff;font-size:16px;line-height:1;">✓</span>'
-				: '<span style="width:0;height:0;"></span>';
+			const fill = checked ? '#6FB3FF' : '#3A3A44';
 			return box(
-				`display:flex;flex-direction:row;align-items:center;gap:10px;width:100%;${extra}`,
-				`<div style="width:22px;height:22px;border:2px solid #E6E6E6;border-radius:3px;background:#1B1B20;display:flex;align-items:center;justify-content:center;flex:0 0 auto;">${glyph}</div>${renderChildren(widget, ctx)}`,
+				`display:flex;flex-direction:row;align-items:center;gap:4px;width:100%;${extra}`,
+				`<div style="width:22px;height:22px;background:${fill};flex:0 0 auto;"></div>${renderChildren(widget, ctx)}`,
 			);
 		}
 		case 'Slider': {
@@ -349,17 +350,18 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string, ctx: RenderC
 			const value = (control.value as number | undefined) ?? min;
 			const fraction = max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0;
 			const handle = value.toFixed(2);
+			// USlider has no "filled up to the value" segment (FSliderStyle only carries bar + thumb),
+			// so the flat spec is a track, a square thumb, and nothing else.
 			return `<div data-slider="1" data-value="${handle}" style="position:relative;width:100%;height:26px;display:flex;align-items:center;${extra}">
-				<div style="position:absolute;left:0;right:0;height:6px;background:#3A3A44;border-radius:3px;"></div>
-				<div style="position:absolute;left:0;width:${fraction * 100}%;height:6px;background:#6FB3FF;border-radius:3px;"></div>
-				<div style="position:absolute;left:calc(${fraction * 100}% - 9px);width:18px;height:18px;border-radius:50%;background:#F2F2F5;"></div>
+				<div style="position:absolute;left:0;right:0;height:6px;background:#3A3A44;"></div>
+				<div style="position:absolute;left:calc(${fraction * 100}% - 9px);width:18px;height:18px;background:#F2F2F5;"></div>
 			</div>`;
 		}
 		case 'SpinBox': {
 			const control = widget.control ?? {};
 			const value = (control.value as number | undefined) ?? 0;
 			return box(
-				`display:flex;flex-direction:row;align-items:center;justify-content:space-between;width:100%;background:#1B1B20;border:1px solid #4A4A55;border-radius:3px;padding:4px 8px;box-sizing:border-box;${extra}`,
+				`display:flex;flex-direction:row;align-items:center;justify-content:space-between;width:100%;background:#2A2A33;padding:4px 8px;box-sizing:border-box;${extra}`,
 				`<span style="font-size:18px;color:${tint};">${String(value)}</span><span style="display:flex;flex-direction:column;color:#A7A7B4;font-size:12px;line-height:1;">▲▼</span>`,
 			);
 		}

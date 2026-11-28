@@ -23,8 +23,7 @@ describe('preview/assets', () => {
 	});
 });
 
-describe('preview/nine-slice', () => {
-	test('drawAs="box" turns the brush margin into texture pixels for the CSS mask', async () => {
+describe('preview/nine-slice', () => {	test('drawAs="box" turns the brush margin into texture pixels for the CSS mask', async () => {
 		const { page } = await loadPage(NINE_SLICE_EXAMPLE);
 		const html = renderHtml(toIr(page), { T_Card: CARD_PNG });
 
@@ -44,5 +43,33 @@ describe('preview/nine-slice', () => {
 		const html = renderHtml(toIr(page), { T_Card: 'file:///tmp/missing.png' });
 
 		expect(html).toContain('--ns:25% 25% 25% 25%');
+	});
+});
+
+describe('preview/flat-skins', () => {
+	// One spec with TSX2UMGBuilder::ApplyFlatSkin: flat brushes only, no engine skin, no tick glyph,
+	// no slider fill. If the preview grows a nicer look than the baker can reproduce, the acceptance
+	// pages start reporting a difference that is not a bug in either channel.
+	const GALLERY = path.join(import.meta.dirname, '..', 'examples', 'controls-gallery.umg.tsx');
+
+	test('the checkbox is a 22px square that only changes colour, and the slider has no fill', async () => {
+		const { page } = await loadPage(GALLERY);
+		const html = renderHtml(toIr(page), {});
+
+		expect(html).toContain('width:22px;height:22px;background:#6FB3FF');
+		expect(html).toContain('width:22px;height:22px;background:#3A3A44');
+		// No border, no tick glyph, no rounded thumb: the baker draws rectangles only.
+		expect(html).not.toContain('border:2px solid #E6E6E6');
+		expect(html).not.toContain('border-radius:50%');
+		const slider = html.slice(html.indexOf('data-slider="1"'), html.indexOf('data-slider="1"') + 900);
+		expect(slider).toContain('background:#3A3A44');
+		expect(slider).toContain('width:18px;height:18px;background:#F2F2F5');
+		expect(slider).not.toContain('#6FB3FF');
+	});
+
+	test('the spin box background is the flat fill the baker sets', async () => {
+		const { page } = await loadPage(GALLERY);
+		const html = renderHtml(toIr(page), {});
+		expect(html).toContain('background:#2A2A33');
 	});
 });

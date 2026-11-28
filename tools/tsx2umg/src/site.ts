@@ -61,7 +61,7 @@ const GAPS: Record<string, string[]> = {
 		'按钮与背景渐变已经对齐（同点位 ≤2/255），这里不必再查',
 	],
 	'controls-gallery': [
-		'`checkbox` / `slider` / `spinbox` 仍是 4.27 引擎皮肤，外观与 web 自绘不同（行为一致）',
+		'`checkbox` / `slider` / `spinbox` 现在两端都是 flat 皮肤（不是引擎皮肤）：checkbox 只换颜色没有勾形、slider 没有已填充段、spinbox 的箭头与内层可编辑文本框仍是引擎自己的',
 		'`richtext` 行距比 web 略松，属 URichTextBlock 默认行高的差异',
 		'9 张卡片的 grid 轨道与 swatch 尺寸已一致',
 	],

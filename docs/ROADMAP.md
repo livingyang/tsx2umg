@@ -13,7 +13,7 @@
 | main-menu | 1.48 | 1.31% | 文字页 |
 | text-probe | 3.12 | 1.96% | 纯文字，Slate 字形比浏览器小 2–5% |
 | component-host | 6.66 | 5.19% | 子 WBP 四种放置 |
-| controls-gallery | 6.74 | 6.98% | 唯一还"看得出差"的页面：checkbox / slider / spinbox 引擎皮肤 |
+| controls-gallery | 6.09 | 6.61% | 唯一还"看得出差"的页面：spinbox 内层文本框 + 文字（flat 皮肤已换，残留是引擎内层样式） |
 | stat-card | 9.90 | 8.56% | 组件页，文字占比大 |
 | stat-pair | 9.73 | 8.41% | 同上 |
 
@@ -28,27 +28,26 @@
 
 ## 3. P0 — 收口（1–2 天量级）
 
+状态：**P0.2 / P0.3 / P0.4 已完成（2026-11-28，见 §3.1 结果）；P0.1 仍待人工 push。**
+
 ### P0.1 推送本地提交（阻塞项，需人工）
-`origin/main` 落后本地 8 个提交（最新 `55a0c47`）。push 卡在凭据交互，只能由有凭据的机器执行；推完顺带打 tag。未推送期间，任何"线上站点已更新"的说法都只对本地 `docs/` 成立。
+`origin/main` 落后本地 9 个提交（最新 `44c3636`）。push 卡在凭据交互，只能由有凭据的机器执行；推完顺带打 tag。未推送期间，任何"线上站点已更新"的说法都只对本地 `docs/` 成立。
 
-### P0.2 `CheckBox` / `Slider` / `SpinBox` 换 flat brush 自绘
-本轮唯一还剩的观感差。做法照搬 button / progress 已走通的路径：整份 `FCheckBoxStyle` / `FSliderStyle` / `USpinBox` 的 style 用纯色 flat brush 覆盖，mark（勾、手柄）按设计像素画。
+### P0.2 `CheckBox` / `Slider` / `SpinBox` 换 flat brush 自绘 ✅
+本轮唯一还剩的观感差。做法照搬 button / progress 已走通的路径：整份 `FCheckBoxStyle` / `FSliderStyle` / `USpinBox` 的 style 用纯色 flat brush 覆盖，mark（勾、手柄）按设计像素画。实际落地与判据有出入，见 §3.1。
 
-- 验收：`controls-gallery` 的 `over` 从 6.98% 降到 5% 以下，且 4.27 / 5.7 数值一致到小数第二位；页面截图上勾选框与滑块手柄不再有明显色块。
-- 风险：`FCheckBoxStyle` / `FSliderStyle` 有十几个子 brush，4.27 与 5.7 字段名有出入 → 差异仍只许落在 `TSX2UMGCompat.cpp`（CI 守卫会拦）。
-- 若某项风格属性在 4.27 取不到：先查头文件，取不到就放弃该项（不再试 `GetBrush` 之类不存在的 API，见 HANDOFF §7）。
+### P0.3 静默忽略变成显式错误 ✅
+`<border>` 上的 `drawAs` / `margin` 原本被烘焙器直接无视（`ApplyBrush` 只对 `Image` 分支设 DrawAs/Margin）。现在 `check` 直接报 `E_IR_SCHEMA`：`drawAs` / `margin` 只允许出现在 `<image>` 上，要九宫格就用 `<image drawAs="box">`。C++ 侧零改动，`check.test.ts` 加了一条反向用例。
 
-### P0.3 静默忽略变成显式错误
-`<border>` 上的 `drawAs` / `margin` 目前被烘焙器直接无视（`ApplyBrush` 只对 `Image` 分支设 DrawAs/Margin），作者写了以为生效，只在成图上炸。三种收口方式选一：
+### P0.4 站点把本轮结论摆到页面上 ✅
+`nine-slice` / `anchor-probe` / `text-probe` / `controls-gallery` 的"已知差异"已补齐（含"mask 路径仅 Chromium/WebKit"与 flat 皮肤的取舍）。
 
-- 让 `<border>` 也支持（要改 C++ `ApplyBrush` 的 `if (Image)` 分支，并确认 `UBorder` 的 brush 在控件尺寸变化时仍按九宫格铺）；
-- 或 `check` 直接报 `E_*`；
-- 或保留但写进站点"已知差异"。
-
-建议先做第二条（零 C++ 风险），等真有需求再做第一条。
-
-### P0.4 站点把本轮结论摆到页面上
-`docs/ROADMAP.md` 已被导航收录，README / HANDOFF 已互链。剩一件事：`nine-slice` 页面的 `gaps` 字段补上"mask 路径仅 Chromium/WebKit；其它浏览器降级到 `border-image`，几何对、tint 丢"，否则读者会以为所有浏览器都像素一致。
+### 3.1 P0.2 的实际结果（判据修正）
+- 原判据"`over` 降到 5% 以下"没有达到：**6.98% → 6.61%**（mean 6.74 → 6.09，5.7 6.07 / 6.59）。原因是该页 12 张卡片以文字为主，文字抗锯齿是地板（`text-probe` 单页就 1.96%），控件区只占很小面积。
+- 更贴近事实的口径是指标区：`CheckBox/SpinBox` 那张卡片 `7.90·7.31% → 6.45·6.21%`。
+- 规格（两端一致，`TSX2UMGBuilder::ApplyFlatSkin` ↔ `preview.ts`）：checkbox 22×22 实心、只用颜色区分勾选（`#3A3A44` / `#6FB3FF`）；slider 6px 轨道 + 18×18 方手柄、**无填充段**；spinbox 只换背景 `#2A2A33`，箭头与内层可编辑文本框保留引擎样式（残留主要来自这里）。
+- 踩坑记录：`FLinearColor` 是线性色，直接写 `0.227,0.227,0.267` 会把 `#3A3A44` 画成中灰；必须走 `ParseColor`（`FLinearColor(FColor)` 做 sRGB→线性）。
+- 进一步降这块的残差要么引图标素材（勾形/圆手柄），要么改 spinbox 的内层文本框样式 —— 都超出"零素材、纯 C++"的现行约束，留作 P1。
 
 ## 4. P1 — 产品面（两周量级）
 

@@ -117,6 +117,10 @@ bun test; bunx tsc --noEmit
 
 13. **阈值门禁 `accept` + CI 站点自检**（2026-11-28）：`src/accept.ts` 的 `evaluateBaseline()` 是纯函数（5 个单测覆盖 ok/fail/new/无图），`cli.ts` 的 `accept` 先逐页 `verify`（含 `--component` 两页），再 `buildSite`，最后按 `tools/tsx2umg/accept-baseline.json`（每页 `mean`/`over` + `tolerance: {mean 0.6, over 1.2}`，用来吸收跨机器渲染噪声）断言，超限 exit 2。`--update` 重录基线、`--no-verify` 复用磁盘截图、`--ci` 走 `checkSiteArtifacts()`：manifest↔文件↔viewer 一致、每页都有基线、`.nojekyll` 存在、无外链 script/CSS、`docs/` ≤8MB。`ci.yml` 的 author-side 作业加了 `bun run site:check`。
 
+14. **九宫格像素一致**（2026-11-28）：`brush.margin` 是纹理比例，`preview.ts` 的 `nineSlice()` 按纹理边像素换算成 CSS mask 九片；`examples/nine-slice.umg.tsx` 进基线，4.27 / 5.7 都是 **0.34/255·0.70%**。
+
+15. **控件皮肤扁平化（P0 收口，2026-11-28）**：`TSX2UMGBuilder::ApplyFlatSkin()` 把 `CheckBox` / `Slider` / `SpinBox` 从引擎皮肤换成 flat brush，`preview.ts` 的对应三个 case 同步成同一份规格（checkbox 22×22 只换色、slider 6px 轨道 + 18×18 方手柄且无填充段、spinbox 只换背景）。tint 必须走 `ParseColor`（`FLinearColor(FColor)` 是 sRGB→线性），直接写浮点会把 `#3A3A44` 画成中灰 —— 第一版就这么错了。`controls-gallery` **6.74·6.98% → 6.09·6.61%**（5.7 6.07·6.59%），该卡片区域 7.90·7.31% → 6.45·6.21%。`preview.test.ts` 加了 `preview/flat-skins` 三条断言锁规格（无边框、无圆手柄、slider 无填充色）。
+
    顺带去掉两个噪声源：`shot-web` 现在传 `{hud:false}` 渲染（预览页底部的 `page · 1920×1080 · N texts · layout preview only` 那一条在差异里就是一条无意义的带），web 五张重出后 `main-menu` 1.51→1.48、`component-host` 6.71→6.66、`controls-gallery` 6.79→6.74；`docs/index.html` 用 `file://` 打开时差异视图会因画布跨源污染失败，现在有明确提示（本地请起静态服务），并排/滑块不受影响。
 
 当前最佳产物：`build/shots/4.27/{web,umg}_{component-host,controls-gallery,stat-card,stat-pair}.png`（`build/shots/5.7/` 同一套），站点入口 `docs/index.html`。
@@ -137,13 +141,13 @@ bun test; bunx tsc --noEmit
 剩下的：
 
 1. **`Overlay` 两层文字叠印**：画廊里像重影，属预期（Overlay 就是叠），不是偏差。
-2. **`CheckBox`/`Slider`/`SpinBox` 仍是引擎默认皮肤**：行为一致、外观差（4.27 的勾选框是原生小方块、滑块手柄是方块）。要彻底一致得像 progress/button 一样换 flat brush 并自绘 mark。
+2. **`CheckBox`/`Slider`/`SpinBox` 的 flat 皮肤是"够用"而不是"好看"**：已换平刷（见 §5.15），但 checkbox 没有勾形（要贴图）、slider 没有已填充段（`FSliderStyle` 只有 bar + thumb）、spinbox 的箭头与内层可编辑文本框仍是引擎自己的（背景之外的残余差异都在这里，是 `controls-gallery` 6.6% 的主要来源之一）。要更好看就得进图标素材或自绘贴图。
 3. **子 WBP 的实例 props（蓝图变量默认值）**：v1 明确不做，需要 `FBPVariableDescription`。
 4. **`list/tile/tree/combo/retainer/blur` 仍未进白名单**：子 WBP 只是前置条件之一；ListView/TileView/TreeView 还需要 entry widget 实现 `IUserObjectListEntry` 与运行时 item 数据源，纯编辑器烘焙给不出条目。
 
 **待用户拍板**
 
-- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >阈像素占比），避免又一个会过期的数字文件。唯一的例外是 `tools/tsx2umg/accept-baseline.json`：它不是给人看的报告，是 `accept` 的断言输入。当前值（t=8，全分辨率，4.27）：`main-menu` 1.48/255、1.31%；`component-host` 6.66、5.19%；`controls-gallery` 6.74、6.98%；`stat-card` 9.90、8.56%；`stat-pair` 9.73、8.41%；`nine-slice` 0.34、0.70%（残差集中在文字抗锯齿与 checkbox/slider/spinbox 引擎皮肤；两个组件页偏高，是组件页里文字占比大）。
+- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >阈像素占比），避免又一个会过期的数字文件。唯一的例外是 `tools/tsx2umg/accept-baseline.json`：它不是给人看的报告，是 `accept` 的断言输入。当前值（t=8，全分辨率，4.27 / 5.7 同值到小数第二位）：`main-menu` 1.48/255、1.31%；`component-host` 6.66、5.19%；`controls-gallery` 6.09、6.61%；`stat-card` 9.90、8.56%；`stat-pair` 9.73、8.41%；`nine-slice` 0.34、0.70%；`anchor-probe` 0.00、0.00%；`text-probe` 3.12、1.96%（残差集中在文字抗锯齿、spinbox 内层可编辑文本框；两个组件页偏高，是组件页里文字占比大）。
 
 - **九宫格 `margin` 是纹理比例（0–1），不是像素**（2026-11-28 实测，4.27 与 5.7 同）：`FSlateBrush::Margin` 直接进 UV 运算，64px 图 / 16px 角要写 `[0.25×4]`；写 `[16×4]` 会把四角糊满整块、中间片乘 0 消失（不报错，只在成图上炸）。角尺寸 = 比例 × 纹理边像素，**且不随控件尺寸缩放**（大卡片和小按钮都是 16px）。`check` 现在拦 `margin` 越界/像素写法与 `left+right ≥ 1`。Web 预览用 `background-color` 上色 + `-webkit-mask-box-image-*` 切九片（渲染期把比例换算成纹理像素，`border-image-slice` 的数字就是源像素），`examples/nine-slice.umg.tsx` 是这条的对照用例（0.34/0.70%，基本只剩抗锯齿）。`drawAs:"border"` 无对应的可上色 CSS 写法，`check` 只发 `W_IR_SCHEMA` 警告。
 - **位移读数只降 ~20%（已结案）**：当年判"缩放/留白差"，实测不是。`examples/anchor-probe.umg.tsx`（五个 20×20 实心块放在已知 canvas 矩形）在两引擎两通道上都是 **mean 0.00 / over 0.00%**——图片来源、渲染目标尺寸、DPI、根控件内缩全部精确，1 设计像素 = 1 图像像素，原点 (0,0)。真因是**文字**：`examples/text-probe.umg.tsx`（三行文字、无图形）量到 3.12/255、1.96%，逐字量出 web 与 UMG 的字形框：位置差 0–1px，但 UMG 字形**小 2–5%**（32px 的 `HxH` 61×24 vs 58×22、48px 91×37 vs 87×34、CJK 128×31 vs 125×29），即 Slate 的 FreeType hinting 与浏览器栅格化不等宽，不是 point/px 换算错（32/48px → 24/36pt 恰好整除）。页面级最优位移 `component-host (8,4)`、`stat-card (4,4)` 是把文字边缘互相"蹭"齐的副产品，文字页的位移读数没有几何意义，别再当欠账追。
