@@ -82,7 +82,8 @@ const GAPS: Record<string, string[]> = {
 	'nine-slice': [
 		'`brush.margin` 是纹理比例（0–1）：0.25 在 64px 图上就是 16px 角，角尺寸不随控件缩放',
 		'下方 PlainStretch 是故意不带 `drawAs` 的整图拉伸对照，四角糊掉是正确结果',
-		'预览用 `-webkit-mask-box-image` 切片：Chromium/WebKit 能上色，其它浏览器降级到 `border-image`，几何对但 tint 丢',
+		'控件小于 2×角像素时两边行为一致：24×24 都成一个圆角团块、96×18 都是 pill（CSS `mask-box-image` 与 Slate 都按 `min(w,h)/2` 钳制角，残差只在下沿 1–2px 抗锯齿）',
+		'预览用 `-webkit-mask-box-image` 切片：Chromium/WebKit 能上色，其它浏览器降级到 `border-image`，几何对但 tint 丢（本机只装了 Chromium 内核，Firefox/Safari 这一支没有实测，见 ROADMAP §4.5）',
 	],
 };
 

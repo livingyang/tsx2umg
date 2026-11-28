@@ -6,7 +6,7 @@
 
 ## 1. 一句话现状
 
-`TSX (.umg.tsx) → IR → C++ 插件烘焙 → 原生 WBP + 自动导入 Texture/Font` 这条链路已经端到端跑通，并且有了**双出图验收**（web 通道 + UMG 通道各一张 PNG，颜色已对齐到 ≤2/255）。剩下的是布局/度量层面的四条 parity 差异，不是"跑不通"，是"两边不一致"。
+`TSX (.umg.tsx) → IR → C++ 插件烘焙 → 原生 WBP + 自动导入 Texture/Font` 这条链路已经端到端跑通，并且有了**双出图验收**（web 通道 + UMG 通道各一张 PNG，颜色已对齐到 ≤2/255）。剩下的差异全部收敛在**文字栅格化**（Slate hinting 字形小 2–5%）与 spinbox 内层引擎样式上，几何已经精确。产品面（P0）已收口，P1 五项见 §5.16（props 变体烘焙、纹理导入设置、字体体积告警 + 第三方声明、九宫格角钳制、浏览器降级文档）。
 
 ---
 
@@ -125,6 +125,13 @@ bun test; bunx tsc --noEmit
 
 当前最佳产物：`build/shots/4.27/{web,umg}_{component-host,controls-gallery,stat-card,stat-pair}.png`（`build/shots/5.7/` 同一套），站点入口 `docs/index.html`。
 
+16. **P1 五项收口（2026-11-28，详见 ROADMAP §4）**：
+    - **实例 props = 变体烘焙**：`src/components.ts:expandVariants()` 把 `<wbp ref="Card" props={{ CardValue: { text: '12.4k' } }} />` 编译成 `Card__<hash6>`（props JSON 的 FNV-1a 前 6 位），复制组件 IR 并按名覆盖 `text.default` / `style.color`，再注册进 registry 走同一套 `planComponents` → 烘出 `/Game/Generated/UI/Components/WBP_Card__<hash6>`。同 props 的两个实例共用一个变体（`component-host` 里 `Host_B`/`Host_C` 就是 `StatCard__c5a547` 两次实例化）。**C++ 侧零改动**。`check.ts` 先拦非法 props（键必须是组件内控件名、`text` 只能落文本控件、`color` 必须 `#RRGGBB(AA)`、其它键一律报错）。**必须记住的坑**：`toIr()` 返回的 WidgetNode 对象与页面模块的 JSX 树共享引用，`expandVariants` 必须先在深拷贝上改写，否则 `verify`（同进程内 `check`→`preview`→`bake` 三次 prepare）第二次就会拿"已改写但没有对应 registry 条目"的 ref 报 `E_IR_REF`。
+    - **纹理导入设置**：`Compat::ApplyUITextureSettings()`（`SRGB`/`NeverStream`/`TMGS_NoMipmaps`/`TF_Bilinear`/`TA_Clamp×2`/`LODGroup=TEXTUREGROUP_UI`/`CompressionSettings=TC_EditorIcon`）。**`TC_UserInterface2D` 在 4.27 和 5.7 都不存在**（编辑器 UI 里叫 "User Interface 2D" 的枚举项名字就是 `TC_EditorIcon`，见 `TextureDefines.h`），原先按版本分支写它导致 5.7 编译 C2065。像素零变化（commandlet 只存 source mips，压缩到 cook 才落地）。
+    - **字体体积告警**：`ImportFont` 在 >512 KB 时 `UE_LOG(Warning, ... no subsetter is bundled)`；`THIRD-PARTY-NOTICES.md` 写明仓库不带任何 `.ttf`、Arial 来自宿主机不入库、用 OFL 字体时的 §3 改名与随发要求。真子集化仍未做（禁 Python / 禁第三方二进制）。
+    - **九宫格角钳制**：`nine-slice` 页加 `CardTiny` 24×24 与 `CardSquat` 96×18（均小于 2×16 角），两端形状一致（圆角团块 / pill），因为 CSS `mask-box-image` 与 Slate 九片都按 `min(w,h)` 钳制角；残差只在下沿 1–2px 抗锯齿，该页 `0.34/0.70% → 0.37/0.77%`。
+    - **浏览器降级只能文档化**：本机只有 Chromium 内核（Edge），无 Firefox、无 Safari，`-webkit-mask-box-image` 之外的 `border-image` 分支没有实测条件；口径写进站点 `GAPS` 与 ROADMAP §4.5。
+
 ---
 
 ## 6. 已知未解决（按优先级）
@@ -142,25 +149,25 @@ bun test; bunx tsc --noEmit
 
 1. **`Overlay` 两层文字叠印**：画廊里像重影，属预期（Overlay 就是叠），不是偏差。
 2. **`CheckBox`/`Slider`/`SpinBox` 的 flat 皮肤是"够用"而不是"好看"**：已换平刷（见 §5.15），但 checkbox 没有勾形（要贴图）、slider 没有已填充段（`FSliderStyle` 只有 bar + thumb）、spinbox 的箭头与内层可编辑文本框仍是引擎自己的（背景之外的残余差异都在这里，是 `controls-gallery` 6.6% 的主要来源之一）。要更好看就得进图标素材或自绘贴图。
-3. **子 WBP 的实例 props（蓝图变量默认值）**：v1 明确不做，需要 `FBPVariableDescription`。
+3. **子 WBP 的实例 props：已用变体烘焙落地（§5.16），但只是"离线默认值"**——覆盖的只有 `text` 与 `color` 两个字面值，不覆盖尺寸/可见性/图片；也没有运行时可变的能力（本产线本来不产图表）。要真正的运行时参数就得进 `FBPVariableDescription` + 图表或绑定。
 4. **`list/tile/tree/combo/retainer/blur` 仍未进白名单**：子 WBP 只是前置条件之一；ListView/TileView/TreeView 还需要 entry widget 实现 `IUserObjectListEntry` 与运行时 item 数据源，纯编辑器烘焙给不出条目。
 
 **待用户拍板**
 
-- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >阈像素占比），避免又一个会过期的数字文件。唯一的例外是 `tools/tsx2umg/accept-baseline.json`：它不是给人看的报告，是 `accept` 的断言输入。当前值（t=8，全分辨率，4.27 / 5.7 同值到小数第二位）：`main-menu` 1.48/255、1.31%；`component-host` 6.66、5.19%；`controls-gallery` 6.09、6.61%；`stat-card` 9.90、8.56%；`stat-pair` 9.73、8.41%；`nine-slice` 0.34、0.70%；`anchor-probe` 0.00、0.00%；`text-probe` 3.12、1.96%（残差集中在文字抗锯齿、spinbox 内层可编辑文本框；两个组件页偏高，是组件页里文字占比大）。
+- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >阈像素占比），避免又一个会过期的数字文件。唯一的例外是 `tools/tsx2umg/accept-baseline.json`：它不是给人看的报告，是 `accept` 的断言输入。当前值（t=8，全分辨率，4.27 / 5.7 同值到小数第二位）：`main-menu` 1.48/255、1.31%；`component-host` 7.56、5.96%；`controls-gallery` 6.09、6.61%；`stat-card` 9.90、8.56%；`stat-pair` 9.73、8.41%；`nine-slice` 0.37、0.77%；`anchor-probe` 0.00、0.00%；`text-probe` 3.12、1.96%（残差集中在文字抗锯齿、spinbox 内层可编辑文本框；两个组件页偏高，是组件页里文字占比大）。`component-host` 本轮从 6.66/5.19 升到 7.56/5.96 是**夹具变大**：第 4 组从 2 张卡变 3 张（两张带 props 变体），页面均值按面积加权，多出来的正是文字抗锯齿那部分，逐像素比对无回归（见 `build/shots/_p11-variants.png`）。
 
 - **九宫格 `margin` 是纹理比例（0–1），不是像素**（2026-11-28 实测，4.27 与 5.7 同）：`FSlateBrush::Margin` 直接进 UV 运算，64px 图 / 16px 角要写 `[0.25×4]`；写 `[16×4]` 会把四角糊满整块、中间片乘 0 消失（不报错，只在成图上炸）。角尺寸 = 比例 × 纹理边像素，**且不随控件尺寸缩放**（大卡片和小按钮都是 16px）。`check` 现在拦 `margin` 越界/像素写法与 `left+right ≥ 1`。Web 预览用 `background-color` 上色 + `-webkit-mask-box-image-*` 切九片（渲染期把比例换算成纹理像素，`border-image-slice` 的数字就是源像素），`examples/nine-slice.umg.tsx` 是这条的对照用例（0.34/0.70%，基本只剩抗锯齿）。`drawAs:"border"` 无对应的可上色 CSS 写法，`check` 只发 `W_IR_SCHEMA` 警告。
 - **位移读数只降 ~20%（已结案）**：当年判"缩放/留白差"，实测不是。`examples/anchor-probe.umg.tsx`（五个 20×20 实心块放在已知 canvas 矩形）在两引擎两通道上都是 **mean 0.00 / over 0.00%**——图片来源、渲染目标尺寸、DPI、根控件内缩全部精确，1 设计像素 = 1 图像像素，原点 (0,0)。真因是**文字**：`examples/text-probe.umg.tsx`（三行文字、无图形）量到 3.12/255、1.96%，逐字量出 web 与 UMG 的字形框：位置差 0–1px，但 UMG 字形**小 2–5%**（32px 的 `HxH` 61×24 vs 58×22、48px 91×37 vs 87×34、CJK 128×31 vs 125×29），即 Slate 的 FreeType hinting 与浏览器栅格化不等宽，不是 point/px 换算错（32/48px → 24/36pt 恰好整除）。页面级最优位移 `component-host (8,4)`、`stat-card (4,4)` 是把文字边缘互相"蹭"齐的副产品，文字页的位移读数没有几何意义，别再当欠账追。
 - **4.27 与 5.7 的烘图直接互比（同页同尺寸）**：`mean 0.000–0.128`，`over0`（阈值为 0 的像素占比）最高 1.5%（main-menu，全在字形抗锯齿上）。也就是说引擎维度不影响分辨率，站点上"同一页两个引擎"的差值与"web vs UMG"无关，不必再建第三套基线。
 - **截图起点曾被居中污染（已修）**：headless Chromium 的布局视口可能比 `--window-size` 宽几像素（有个最小窗口宽），而预览页把 stage 居中——小尺寸页面截出来整幅右移 6px。`shot-web` 现在传 `{capture:true}`，`body` 用 block 布局把 stage 钉在 (0,0)，不再依赖视口算术。
-- 纹理压缩策略：现在 uncompressed BGRA8 + `TC_EditorIcon`，包体偏大；是否换编辑器内重压或 DDC 路径。
+- 纹理压缩策略：**已按 UI 口径配置**（`Compat::ApplyUITextureSettings`，§5.16），但 commandlet 只存 source mips，压缩格式在 cook/derive 才落地，所以"包体下降"这条判据在仓库内无法验证。已量出的分布是：`T_Bg.uasset` 4,046 B、`T_Card.uasset` 3,743 B，`F_Title_Face.uasset` 1,047,320 B —— 包体大头是 inline 字体，不是纹理。
 
 **已知未做**
 
 - **`<border>` 的 `drawAs`/`margin` 被烘焙器静默忽略**：`ApplyBrush` 只在 `Image` 分支设 DrawAs/Margin，`<border brush drawAs="box">` 写了不生效、也不报错。收口选项（`check` 报错 / 补 C++ / 只写进 known gap）见 ROADMAP P0.3；在此之前九宫格卡片一律用 `<image>`。
-- **预览九宫格走 `-webkit-mask-box-image`**：Chromium/WebKit 拿得到 tint，其它浏览器降级 `border-image`（几何对、颜色丢）。`drawAs="border"`（边平铺、中间空）在预览里没有可上色的等价写法，`check` 只发 `W_IR_SCHEMA`。
-- **控件小于 2×角像素时的角钳制**：CSS 与 Slate 各自钳，语义尚未对齐，也没有用例覆盖。
-- 字体子集化（现在整字体导入；换成 Noto Sans SC 这类 CJK 会有 10MB+ 资产）；OFL 许可文本尚未随仓库。
+- **预览九宫格走 `-webkit-mask-box-image`**：Chromium/WebKit 拿得到 tint，其它浏览器降级 `border-image`（几何对、颜色丢）。`drawAs="border"`（边平铺、中间空）在预览里没有可上色的等价写法，`check` 只发 `W_IR_SCHEMA`。**这一支无法实测**：本机只有 Chromium 内核（Edge），没有 Firefox/Safari（ROADMAP §4.5）。
+- ~~控件小于 2×角像素时的角钳制~~ **已收口**（§5.16 / ROADMAP §4.4）：两端都是 `min(w,h)` 钳制，`nine-slice` 页有 24×24 与 96×18 两个用例进基线。
+- 字体子集化仍是**未做**（现在整字体导入；CJK 会在 `F_Title_Face` 里 inline 10MB+，importer 只在 >512 KB 时打 Warning）；OFL 许可文本这次补的是 `THIRD-PARTY-NOTICES.md`（声明 + 义务），仓库依旧不带任何 `.ttf`，所以没有可随仓库的字体许可正文。
 - **5.0–5.6（G2）与 5.9 未适配**：G2 仍在 Compat 里 `#error`；4.27（G1）已适配并验收。
 - 消费侧未接：`puerts-web` 还没改成 submodule 消费该插件，两仓文档未去重。
 - 软著材料（源码清单 + 50 行/页 PDF 生成脚本）未开始（用户已明确让位给功能开发）。
@@ -181,6 +188,7 @@ bun test; bunx tsc --noEmit
 - `UFont::FontCacheType = Runtime` 才适合 CJK；`FTypefaceEntry("Regular")` 后挂 `FFontData(Face)`。
 - `FWidgetRenderer(false)` 的目标是线性，`ReadPixels` 拿字节后需 `ConvertFLinearColorsToFColorSRGB` 编码；`ReadLinearColorPixels` 会多解码一次，别用。
 - `PNGCompressImageArray` 要 `TArray<uint8, FDefaultAllocator64>` + `TArrayView<const FColor>`。
+- **`TC_UserInterface2D` 不存在（4.27 和 5.7 都没有）**：编辑器纹理面板里显示为 "User Interface 2D" 的枚举项，代码里的名字是 `TC_EditorIcon`（`Classes/Engine/TextureDefines.h:400`，`Texture.cpp:4221` 的注释直接写着 `// TC_EditorIcon is "UserInterface2D"`）。按版本分支写它会立刻 `error C2065`。
 
 **4.27 特有（都已经在 Compat 里分支掉了，业务文件不要碰）**
 
@@ -220,7 +228,7 @@ bun test; bunx tsc --noEmit
 
 ## 9. 接手后第一步建议
 
-§6 里"偏移 / 宽度 / 按钮 tint / 字体度量 / grid 尺寸 / scroll 裁切"六条已全部关闭，不必再复现。下一步的优先级、判据、以及"不要做的事"已单独成文：**[docs/ROADMAP.md](ROADMAP.md)**。一句话版：先推未推送的提交，再给 `CheckBox`/`Slider`/`SpinBox` 换 flat brush（画廊那 6.98% 是唯一肉眼可见的账），然后才谈子 WBP 参数、纹理压缩、子集化；`list/tile/tree` 与 G2 适配留到功能面冻结之后。
+§6 里"偏移 / 宽度 / 按钮 tint / 字体度量 / grid 尺寸 / scroll 裁切"六条已全部关闭，不必再复现。P0（含 flat 皮肤）与 P1 五项也都已收口（§5.15 / §5.16）。下一步的优先级、判据、以及"不要做的事"已单独成文：**[docs/ROADMAP.md](ROADMAP.md)**。一句话版：P2 之前只剩两笔真欠账 —— (a) 真字体子集化（要突破"禁 Python/禁第三方二进制"的约束，或接受 CJK 字体 inline 10 MB+），(b) 在装了 Firefox 的机器上实测一次 `border-image` 降级；`list/tile/tree` 与 G2 适配留到功能面冻结之后。
 
 ---
 

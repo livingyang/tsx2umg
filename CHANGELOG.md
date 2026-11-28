@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased — P1 product pass
+
+**Author side (`tools/tsx2umg`)**
+
+- `<wbp ref="Card" props={{ Title: { text }, Value: { color } }} />`: per-instance overrides are
+  compiled into **baked variants** (`Card__<hash6>`, FNV-1a over the props JSON, deduplicated by
+  content). `expandVariants()` runs before planning, so the DAG, the preview inlining and the baker
+  all see an ordinary component; the C++ side is untouched. The rewrite happens on a deep copy
+  because IR nodes alias the page module's JSX tree.
+- `check` validates the props shape (target must be a widget name in the component, `text` only on
+  text widgets, `color` must be `#RRGGBB(AA)`, other keys rejected).
+- `nine-slice` fixture: `CardTiny` 24×24 and `CardSquat` 96×18 cases (smaller than 2× the 16px
+  corner) show CSS `mask-box-image` and Slate clamp identically; the page moves 0.34/0.70 →
+  0.37/0.77 (both engines) and the rest of the baseline is bit-identical.
+- Site: nine-slice gap list now states the clamp behaviour and that only Chromium/WebKit could be
+  tested here.
+
+**Plugin (`Plugins/TSX2UMG`)**
+
+- `Compat::ApplyUITextureSettings()`: `SRGB`, `NeverStream`, `TMGS_NoMipmaps`, `TF_Bilinear`,
+  `TA_Clamp`, `LODGroup=TEXTUREGROUP_UI`, `TC_EditorIcon`. `TC_UserInterface2D` does not exist in
+  either 4.27 or 5.7 (it is the enum the editor *labels* "User Interface 2D"), so the previous
+  version-guarded branch failed to compile on 5.7.
+- `ImportFont` warns when an inline font exceeds 512 KB (`no subsetter is bundled`).
+
+**Docs**
+
+- `THIRD-PARTY-NOTICES.md`: no binaries ship; the fixture font is the host's own Arial and is never
+  redistributed; OFL obligations (rename on subset, ship `OFL.txt`) spelled out.
+- `docs/ROADMAP.md` §4 rewritten with the five P1 outcomes and which of them are only documented;
+  `docs/HANDOFF.md` §5.16, §6, §7 updated accordingly.
+
 ## 0.2.0 — 2026-11-28
 
 First standalone release of TSX2UMG: the pipeline extracted from `livingyang/puerts-web` and rehomed.

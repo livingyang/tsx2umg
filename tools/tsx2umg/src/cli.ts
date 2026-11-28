@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { loadPage, typeCheck } from './load.ts';
 import { toIr, type UmgIr } from './page.ts';
 import { checkIr } from './check.ts';
-import { COMPONENT_ASSET_ROOT, loadComponentDir, planComponents, type ComponentPlan } from './components.ts';
+import { COMPONENT_ASSET_ROOT, expandVariants, loadComponentDir, planComponents, type ComponentPlan } from './components.ts';
 import { renderHtml, type AssetMap } from './preview.ts';
 import { bake, engineTag, readReport, shot, shotDir, REPO_ROOT } from './unreal.ts';
 import { shotWeb } from './shot-web.ts';
@@ -135,12 +135,17 @@ async function preparePage(sourceFile: string): Promise<PreparedPage> {
 	const { page } = await loadPage(sourceFile);
 	const ir = toIr(page);
 	const registry = await loadComponentDir(COMPONENT_DIR);
-	const plan = planComponents(ir, registry);
+	// `props` on `<wbp>` becomes a baked variant *before* planning, so the DAG walk, the preview and
+	// the baker all treat it as an ordinary component with its own WBP asset.
+	const expanded = expandVariants(ir, registry);
+	const plan = planComponents(expanded.ir, registry);
 	const components: Record<string, WidgetNode> = {};
 	for (const entry of plan.order) {
 		components[entry.name] = entry.ir.root;
 	}
-	return { ir, issues: [...checkIr(ir), ...plan.issues], plan, components };
+	// The expanded copy is what everything downstream sees: check, preview inlining, bake.
+	const finalIr = expanded.ir;
+	return { ir: finalIr, issues: [...checkIr(finalIr), ...expanded.issues, ...plan.issues], plan, components };
 }
 
 async function prepareIr(sourceFile: string): Promise<{ ir: UmgIr; issues: ReturnType<typeof checkIr> }> {

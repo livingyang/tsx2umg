@@ -316,7 +316,7 @@ export default (
 | 组件页放哪 | `tools/tsx2umg/examples/components/<slug>.umg.tsx`，且必须 `component: true` |
 | 烘焙成什么 | `/Game/Generated/UI/Components/WBP_<Name>`，类路径带 `_C`（否则拿到 `UWidgetBlueprint` 而不是 `UClass`） |
 | 引用写法 | `<wbp ref="Card" />`；`ref` 必须是裸标识符，**禁写资产路径** |
-| 子控件 / props | 禁 `children`（NamedSlot 由运行时填）、禁 `text/brush/control`；实例上的蓝图变量默认值 v1 不做 |
+| 子控件 / props | 禁 `children`（NamedSlot 由运行时填）、禁 `text/brush/control`；实例参数见 §4.6.1 |
 | 顺序 | `planComponents` DFS 后序，依赖先烘；缺失 `E_IR_REF`，成环 `E_IR_REF component cycle: A -> B -> A` |
 | 预览 | 组件子树按实例 rect 内联渲染（缺组件画虚线红框） |
 
@@ -326,6 +326,28 @@ export default (
 - ❌ 不能直挂：`<vbox>` `<hbox>` `<wrap>` `<grid>` `<uniformgrid>` —— 这些按子项**期望尺寸**排布，实例会变成 0×0，里面的东西全叠在原点（`check.ts` 直接报 `E_IR_REF`，实测 `StatPair` 里 hbox 内两个实例就是这么叠起来的）。
 
 组件页的 `design` 尺寸是它自己的画布尺寸（百分比锚点按它解析），所以**尽量与放置时的槽尺寸一致**；不一致时内容不会缩放，只会溢出或留白。
+
+#### 4.6.1 实例 props：变体烘焙，不是运行时变量
+
+`<wbp ref="Card" props={{ Title: { text: 'Hi' }, Value: { color: '#6FB3FFFF' } }} />`
+
+**为什么不用 `FBPVariableDescription`**：那是"实例上有变量、运行时由蓝图图表 SetText/SetTint 应用"的机制。本产线是**离线烘焙**，页面本身不产出任何图表（`bake` 只把 IR 写成 WBP 的 widget tree，`vars=0`），所以实例上的变量存在也不会被执行——加一组没人读的变量只会多一份契约。同理也不能指望 `NamedSlot` 填内容。
+
+**实际做法（变体烘焙）**：
+
+| 步骤 | 行为 |
+|---|---|
+| 1 | `expandVariants(ir, registry)` 在 `preparePage` 里、`planComponents` 之前跑，遍历 IR 找带 `props` 的 `UserWidgetRef` |
+| 2 | 取组件 IR 的**深拷贝**，按 `props` 逐个找同名子控件，`text` 覆盖 `text.default`（仅 `TextBlock`/`RichTextBlock`）、`color` 覆盖 `style.color` |
+| 3 | 变体名 = `<ref>__<hash>`，hash 是**规范化 props JSON 的 FNV-1a 取 6 位十六进制**；props 完全相同的两个实例落到同一个变体 |
+| 4 | 变体作为普通条目塞进 `registry.byName`，于是 DAG 遍历、预览内联、`bake` 全都照常走，**C++ 侧零改动** |
+| 5 | 实例节点上的 `props` 在改写后删除，IR 里只留 `ref: "Card__a1b2c3"`——IR 因此永远只描述一个已存在的组件 |
+
+产物是 `/Game/Generated/UI/Components/WBP_Card__a1b2c3`，与基础 `WBP_Card` 是两个独立资产；变体**不**依赖基础组件（它抄了整棵树），所以只被变体引用时基础组件不必烘。
+
+约束：`props` 的键必须是组件内的控件名（`E_IR_REF` 报"target is not a widget name in that component"）；`text` 只能落在文本控件上（`E_IR_SCHEMA`）；`color` 必须 `#RRGGBB(AA)`；其余键一律 `E_IR_SCHEMA`（`check.ts` 先拦，烘焙前就能看到）。`expandVariants` 必须在 IR 副本上改写——`toIr` 返回的节点对象与页面模块的 JSX 树共享引用，原地改会让 `check`→`preview`→`bake` 同进程后续调用拿到已改写过的 ref。
+
+验收现场：`component-host` 第 4 组三张卡——左连基础组件，右两张带同一份 props（文本 `12.4k` + 标签改字改色），4.27 / 5.7 两通道出图一致，变体只烘一次。
 
 ---
 

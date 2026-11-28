@@ -469,6 +469,25 @@ namespace Compat
 #endif
 	}
 
+	void ApplyUITextureSettings(UTexture2D* Texture)
+	{
+		if (!Texture)
+		{
+			return;
+		}
+		Texture->SRGB = true;
+		Texture->NeverStream = true;
+		Texture->MipGenSettings = TMGS_NoMipmaps;
+		Texture->Filter = TF_Bilinear;
+		Texture->AddressX = TA_Clamp;
+		Texture->AddressY = TA_Clamp;
+		// TC_EditorIcon is the enum entry the editor labels "User Interface 2D"; the on-disk name has
+		// never been TC_UserInterface2D (not in 4.27 and not in 5.7 — verified in TextureDefines.h).
+		// With TEXTUREGROUP_UI an uncompressed RGBA8 UI texture is what we want for pixel parity.
+		Texture->CompressionSettings = TC_EditorIcon;
+		Texture->LODGroup = TEXTUREGROUP_UI;
+	}
+
 	int32 GetTextureMipCount(UTexture2D* Texture)
 	{
 		if (!Texture)

@@ -115,13 +115,10 @@ namespace
 		// Hand-building FTexturePlatformData here produced an asset whose reported SizeX disagreed
 		// with its mip dimensions, and Slate then sampled nothing at all.
 		Texture->Source.Init(Width, Height, 1, 1, TSF_BGRA8, Pixels.GetData());
-		Texture->SRGB = true;
-		Texture->NeverStream = true;
-		Texture->MipGenSettings = TMGS_NoMipmaps;
-		Texture->CompressionSettings = TC_EditorIcon;
-		Texture->Filter = TF_Bilinear;
-		Texture->AddressX = TA_Clamp;
-		Texture->AddressY = TA_Clamp;
+		// UI import settings live in the compat layer: 4.27 has no TC_UserInterface2D. Either way
+		// the commandlet saves source mips only, so the compressed format materialises at cook /
+		// first platform-data derivation, not here.
+		Compat::ApplyUITextureSettings(Texture);
 		// No UpdateResource() here: a commandlet cannot build an RHI texture, and the RHI it
 		// leaves behind would be resized garbage. Save the source mips only and let the first
 		// load in an editor/game process derive the platform data and resource.
@@ -214,6 +211,17 @@ namespace
 
 		UE_LOG(LogTemp, Display, TEXT("TSX2UMG: font %s -> %s (face %s)"),
 			*DestinationName, *ObjectPath, *FaceObjectPath);
+		// A CJK face is 8-20 MB and the package stores it inline, uncompressed, so the font is
+		// usually the biggest thing a bake produces. Subsetting is an offline step (pyftsubset,
+		// fontkit, ...) and this pipeline has no Python and no third-party binary, so all the
+		// importer can do is make the cost visible instead of surprising someone at packaging.
+		const int64 FontBytes = Data.Num();
+		if (FontBytes > 512 * 1024)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("TSX2UMG: %s is %lld KB inline; subset it offline if the glyph set is known (no subsetter is bundled)"),
+				*DestinationName, FontBytes / 1024);
+		}
 		return true;
 	}
 

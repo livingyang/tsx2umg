@@ -5,8 +5,8 @@
 			"over": 0
 		},
 		"4.27/component-host": {
-			"mean": 6.66,
-			"over": 5.19
+			"mean": 7.56,
+			"over": 5.96
 		},
 		"4.27/controls-gallery": {
 			"mean": 6.09,
@@ -17,8 +17,8 @@
 			"over": 1.31
 		},
 		"4.27/nine-slice": {
-			"mean": 0.34,
-			"over": 0.7
+			"mean": 0.37,
+			"over": 0.77
 		},
 		"4.27/stat-card": {
 			"mean": 9.9,
@@ -37,8 +37,8 @@
 			"over": 0
 		},
 		"5.7/component-host": {
-			"mean": 6.66,
-			"over": 5.19
+			"mean": 7.56,
+			"over": 5.96
 		},
 		"5.7/controls-gallery": {
 			"mean": 6.07,
@@ -49,8 +49,8 @@
 			"over": 1.31
 		},
 		"5.7/nine-slice": {
-			"mean": 0.34,
-			"over": 0.7
+			"mean": 0.37,
+			"over": 0.77
 		},
 		"5.7/stat-card": {
 			"mean": 9.9,

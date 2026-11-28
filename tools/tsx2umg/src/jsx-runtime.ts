@@ -242,12 +242,22 @@ export interface SizeBoxProps extends CommonProps {
  * never an asset path: the baker owns where the WBP lives.
  *
  * v1 takes no children — a sub-widget instance cannot host designer-time content (its NamedSlots
- * are filled at runtime by SetContentForSlot), and no props — that needs a blueprint variable
- * description on the instance, which is a different feature.
+ * are filled at runtime by SetContentForSlot).
+ *
+ * `props` is the offline form of "instance parameters": because nothing runs at runtime, per-instance
+ * values cannot be blueprint defaults that a graph applies later. Instead the CLI bakes a *variant*
+ * of the component (`WBP_StatCard__<hash>`) with the overrides applied to the named children, so
+ * every instance still points at one plain WBP asset (see docs/web-to-umg-design.md §4.6.1).
  */
 export interface WbpProps extends CommonProps {
 	/** Component page name, e.g. "Card". Resolves to /Game/Generated/UI/Components/WBP_Card. */
 	ref: string;
+	/**
+	 * Widget name → overrides inside the component. `text` replaces the child's text (TextBlock /
+	 * RichTextBlock only), `color` replaces its tint. Only the values that differ from the
+	 * component page need to be listed; the variant is deduplicated by content hash.
+	 */
+	props?: Record<string, { text?: string; color?: string }>;
 	/** Rejected by check.ts and by the baker; declared here so `tsc` explains why. */
 	children?: never;
 }
@@ -362,6 +372,8 @@ export interface WidgetNode {
 	name: string;
 	/** Component page name; only set on UserWidgetRef. */
 	ref?: string;
+	/** Per-instance overrides; only set on UserWidgetRef, resolved to a baked variant before IR. */
+	props?: Record<string, Record<string, unknown>>;
 	style?: Record<string, unknown>;
 	brush?: Record<string, unknown>;
 	text?: Record<string, unknown>;
@@ -551,6 +563,9 @@ export function jsx(tag: Tag, props: AnyProps, key?: string): ChildEntry {
 		// Stored verbatim; check.ts rejects anything that is not a bare identifier, so an asset
 		// path can never sneak through as a ref.
 		widget.ref = typeof props.ref === 'string' ? props.ref : '';
+		if (props.props && typeof props.props === 'object') {
+			widget.props = props.props as Record<string, Record<string, unknown>>;
+		}
 	}
 
 	const style = toStyle(props);

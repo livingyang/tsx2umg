@@ -49,15 +49,37 @@
 - 踩坑记录：`FLinearColor` 是线性色，直接写 `0.227,0.227,0.267` 会把 `#3A3A44` 画成中灰；必须走 `ParseColor`（`FLinearColor(FColor)` 做 sRGB→线性）。
 - 进一步降这块的残差要么引图标素材（勾形/圆手柄），要么改 spinbox 的内层文本框样式 —— 都超出"零素材、纯 C++"的现行约束，留作 P1。
 
-## 4. P1 — 产品面（两周量级）
+## 4. P1 — 产品面（本轮五项全部落地或收口）
 
-| 项 | 为什么现在做 | 验收判据 |
+| 项 | 结论 | 判据结果 |
 |---|---|---|
-| 子 WBP 实例 props（`FBPVariableDescription`） | 组件化只差这一步就能带默认值参数 | `component-host` 上给子 WBP 传一个颜色/文本，两通道出图一致 |
-| 纹理压缩与包体 | 现在 uncompressed BGRA8 + `TC_EditorIcon`，一张 1920×1080 背景就 ~8 MB | 改 `TC_UserInterface2D` + 重压后 `uasset` 体积下降且像素级无差（`anchor-probe` 仍 0.00） |
-| 字体子集化 + OFL 文本 | CJK 全量字体 10 MB+，许可文本还没随仓库 | 子集字体下 `main-menu` 文字页 `mean` 不升；`LICENSE`/`NOTICE` 齐 |
-| 九宫格角钳制语义 | 控件小于 2×角像素时 CSS 与 Slate 各自钳，行为可能不一致 | 加一个 120×40（小于 2×16）的用例，写明两边结果并进基线 |
-| 预览 tint 的跨浏览器保底 | Firefox/Safari 走 `border-image` 丢 tint | 给出可接受的降级说明，或用生成 mask PNG 的方案实测 |
+| P1.1 子 WBP 实例 props | **变体烘焙**（`<ref>__<hash>` 独立 WBP），不走 `FBPVariableDescription` | ✅ `component-host` 第 4 组三张卡两通道一致 |
+| P1.2 纹理压缩与包体 | `Compat::ApplyUITextureSettings`，`TC_EditorIcon` + `TEXTUREGROUP_UI` | ✅ 像素零变化；措施见 §4.2（体积大头其实不是纹理） |
+| P1.3 字体子集化 + OFL | 不内置 subsetter，改为**体积告警 + 第三方声明** | ⚠️ 部分（`THIRD-PARTY-NOTICES.md`，见 §4.3） |
+| P1.4 九宫格角钳制 | 两端语义本就一致，补了两个"小于 2×角"的用例进基线 | ✅ 24×24 与 96×18 两端形状一致，`0.34→0.37`（4.27） |
+| P1.5 预览 tint 跨浏览器 | 本机无 Firefox/Safari，无法实测；降级口径写进站点与本文件 | ⚠️ 文档化（见 §4.5） |
+
+### 4.1 P1.1 实例 props = 变体烘焙
+
+`<wbp ref="Card" props={{ CardValue: { text: '12.4k' } }} />` → `expandVariants()` 复制组件 IR、按名覆盖 `text.default` / `style.color`，注册成 `Card__<hash6>`（props JSON 的 FNV-1a），再走同一套 DAG → 烘出 `/Game/Generated/UI/Components/WBP_Card__<hash6>`。**C++ 侧零改动**，预览按变体名自动内联；同 props 的实例共享一个变体。为什么不走 `FBPVariableDescription`：本产线只写 widget tree、不产图表（`vars=0`），实例上的变量没人执行。细节见 `docs/web-to-umg-design.md` §4.6.1。
+
+### 4.2 P1.2 纹理导入设置，以及"包体真正的大头"
+
+原 importer 写死 `TC_EditorIcon` 但没设 LODGroup / 过滤 / 寻址。现在统一走 `Compat::ApplyUITextureSettings()`：`SRGB`、`NeverStream`、`TMGS_NoMipmaps`、`TF_Bilinear`、`TA_Clamp×2`、`LODGroup=TEXTUREGROUP_UI`、`CompressionSettings=TC_EditorIcon`。
+
+**实测：`accept` 全部页面数字与改前逐位相同**——因为 commandlet 只存 source mips，压缩格式要到 cook/derive 才落地，命令行的截图路径根本不经过压缩。所以"改压缩设置 ⇒ 包体下降 & 像素零差"这个判据在这里拆开了：像素零差为真，包体下降为**未验证**。另量出包体事实：`Host/Content/Generated` 里 `T_Bg.uasset` 4,046 B、`T_Card.uasset` 3,743 B（package bulk 压缩已生效，纹理不是大头），真正的大头是 `F_Title_Face.uasset` **1,047,320 B**（字体 inline、不压缩）。
+
+### 4.3 P1.3 字体：不做子集化，但把成本显性化
+
+判据原本要求"子集字体下 `main-menu` 不升 + 许可文本齐"。本产线禁 Python / 禁第三方二进制（`mem://preference/p1_AQKSQnCcThY`），`pyftsubset` / `fonttools` 进不来，插件内自研 TrueType 子集化（重排 `glyf/loca/cmap`、重算校验和）超出本轮范围。收口方式：`ImportFont` 在 `FontBytes > 512 KB` 时打 `UE_LOG(Warning, "... inline; subset it offline if the glyph set is known (no subsetter is bundled)")`，让 CI/日志里看得见这 1 MB；许可侧补 `THIRD-PARTY-NOTICES.md`（仓库不带任何 `.ttf`，fixture 用宿主机的 Arial 且不入库；用 OFL 字体时 §3 改名与 `OFL.txt` 随发要求写清）。**仍然缺**：真正的 CJK 子集流程。
+
+### 4.4 P1.4 角钳制的实测结论
+
+`examples/nine-slice.umg.tsx` 加两个用例：`CardTiny` 24×24（小于 2×16 角）与 `CardSquat` 96×18（宽够、高不够），都复用 `CARD`（`T_Card` + `drawAs:"box"` + `margin [0.25×4]`）。结果：**两端行为一致**——24×24 都收成一个圆角团块、96×18 都成 pill，因为 CSS `mask-box-image` 与 Slate 的九片都按 `min(w,h)` 钳制角尺寸。残差只在下沿 1–2px 抗锯齿：该页 4.27 `0.34/0.70% → 0.37/0.77%`，其余页逐位不变。两个用例已留在基线里。
+
+### 4.5 P1.5 浏览器降级：只能文档化
+
+`preview.ts` 的九宫格上色依赖 `-webkit-mask-box-image`（Chromium/WebKit）；其它引擎降级到 `border-image`，几何对、tint 丢。本机只有 Chromium 内核（Edge），**没有 Firefox、也没有 Safari**：`Get-Command firefox`、`C:\Program Files\Mozilla Firefox\`、`C:\Program Files (x86)\Mozilla Firefox\`、`chrome.exe` 全部不存在。所以"实测降级"这一半判据做不到，只在站点"已知差异"与本文件里写清口径。替代方案（生成 mask PNG，`mask-image` 通用）需要每张九宫格贴图在预览期多产一张图，属于新增产物，未采纳。**要真收口，得在一台装了 Firefox 的机器上补一次截图。**
 
 ## 5. P2 — 需要新架构（不排期）
 

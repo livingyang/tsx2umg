@@ -187,7 +187,39 @@ function checkWidget(widget: WidgetNode, parentType: string | undefined, sibling
 			issues.push({ code: 'E_IR_SCHEMA', path, message: '<wbp> takes no children in v1: a sub-widget instance cannot host designer-time content' });
 		}
 		if (widget.text || widget.brush || widget.control) {
-			issues.push({ code: 'E_IR_SCHEMA', path, message: '<wbp> only accepts name/ref/slot/style' });
+			issues.push({ code: 'E_IR_SCHEMA', path, message: '<wbp> only accepts name/ref/slot/style/props' });
+		}
+		// `props` are per-instance overrides that the CLI folds into a component *variant*; only the
+		// two author-visible values are supported, and the target must be a widget name inside the
+		// component (existence is checked where the registry is known, in components.ts).
+		if (widget.props !== undefined) {
+			if (!widget.props || typeof widget.props !== 'object' || Array.isArray(widget.props)) {
+				issues.push({ code: 'E_IR_SCHEMA', path, message: '<wbp> props must be an object of {<WidgetName>: {text?, color?}}' });
+			} else {
+				for (const [target, overrides] of Object.entries(widget.props)) {
+					if (!NAME_RE.test(target)) {
+						issues.push({ code: 'E_IR_SCHEMA', path, message: `<wbp> props target '${target}' must be a widget name` });
+						continue;
+					}
+					if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+						issues.push({ code: 'E_IR_SCHEMA', path, message: `<wbp> props.${target} must be an object` });
+						continue;
+					}
+					for (const [key, value] of Object.entries(overrides)) {
+						if (key === 'text') {
+							if (typeof value !== 'string') {
+								issues.push({ code: 'E_IR_SCHEMA', path, message: `<wbp> props.${target}.text must be a string` });
+							}
+						} else if (key === 'color') {
+							if (typeof value !== 'string' || !COLOR_RE.test(value)) {
+								issues.push({ code: 'E_IR_SCHEMA', path, message: `<wbp> props.${target}.color must be #RRGGBB or #RRGGBBAA` });
+							}
+						} else {
+							issues.push({ code: 'E_IR_SCHEMA', path, message: `<wbp> props.${target}.${key} is not supported (text | color)` });
+						}
+					}
+				}
+			}
 		}
 		// A sub-widget instance has no desired size of its own: its tree is a canvas that fills
 		// whatever rect the slot hands it. Boxes that lay children out at their *desired* size

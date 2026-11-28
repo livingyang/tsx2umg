@@ -34,6 +34,13 @@ export default definePage({
 			<image name="CardBig" {...CARD} color="#3A3A42FF" slot={at(530, 30, 420, 80)} />
 			{/* Control: the same texture stretched the old way, no nine-slice (corners blur). */}
 			<image name="PlainStretch" src="T_Card" slot={at(30, 200, 180, 90)} />
+			{/*
+			 * Smaller than two corners (2 x 16px = 32px): Slate shrinks the slices to fit and CSS
+			 * mask-box-image does the same thing, so both must still agree here. Height-only
+			 * underflow (18px tall) is the second shape of that case.
+			 */}
+			<image name="CardTiny" {...CARD} color="#6FB3FFFF" slot={at(700, 205, 24, 24)} />
+			<image name="CardSquat" {...CARD} color="#2D6CDFFF" slot={at(740, 205, 96, 18)} />
 		</canvas>
 	),
 });

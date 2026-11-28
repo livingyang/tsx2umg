@@ -110,6 +110,12 @@ namespace TSX2UMG
 
 		// --- textures ------------------------------------------------------------
 
+		/**
+		 * UI texture settings (srgb, no mips, UI compression + UI LOD group). 4.27 has no
+		 * TC_UserInterface2D, so the generation-specific enum value lives in the compat layer.
+		 */
+		void ApplyUITextureSettings(UTexture2D* Texture);
+
 		/** Number of mips in the built platform data, or INDEX_NONE when there is none. */
 		int32 GetTextureMipCount(UTexture2D* Texture);
 

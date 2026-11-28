@@ -50,10 +50,24 @@ export default definePage({
 				</sizebox>
 			</vbox>
 
-			{/* 4 — two shallow instances side by side, same component, different names */}
-			<text name="CapTwo" text="4 / StatCard × 2 @ canvas slots" size={20} color={DIM} slot={cardSlot(80, 800, 1200, 30)} />
+			{/* 4 — two shallow instances side by side: the left one is the component as authored, the
+			    right one carries per-instance `props`, which the CLI bakes as a variant
+			    (WBP_StatCard__<hash>) so the preview and the UMG shot must differ on those two
+			    widgets only. */}
+			<text name="CapTwo" text="4 / StatCard × 3 @ canvas slots — the two on the right carry props" size={20} color={DIM} slot={cardSlot(80, 800, 1200, 30)} />
 			<wbp name="Host_A" ref="StatCard" slot={cardSlot(80, 836, 480, 220)} />
-			<wbp name="Host_B" ref="StatCard" slot={cardSlot(600, 836, 480, 220)} />
+			<wbp
+				name="Host_B"
+				ref="StatCard"
+				props={{ CardValue: { text: '12.4k' }, CardLabel: { text: 'VARIANT / 变体', color: '#6FB3FFFF' } }}
+				slot={cardSlot(600, 836, 480, 220)}
+			/>
+			<wbp
+				name="Host_C"
+				ref="StatCard"
+				props={{ CardValue: { text: '12.4k' }, CardLabel: { text: 'VARIANT / 变体', color: '#6FB3FFFF' } }}
+				slot={cardSlot(1260, 836, 480, 220)}
+			/>
 		</canvas>
 	),
 });

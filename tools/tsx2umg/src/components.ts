@@ -95,6 +95,91 @@ export interface ComponentPlan {
 	issues: Issue[];
 }
 
+/** FNV-1a over the canonical props JSON: short, stable, and dependency-free. */
+function stableHash(text: string): string {
+	let hash = 0x811c9dc5;
+	for (let index = 0; index < text.length; index += 1) {
+		hash ^= text.charCodeAt(index);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	return (hash >>> 0).toString(16).padStart(8, '0').slice(0, 6);
+}
+
+function findWidget(node: WidgetNode, name: string): WidgetNode | undefined {
+	if (node.name === name) return node;
+	for (const entry of node.children ?? []) {
+		const hit = findWidget(entry.widget, name);
+		if (hit) return hit;
+	}
+	return undefined;
+}
+
+/**
+ * Turns `<wbp ref="Card" props={{ Title: { text: 'Hi' } }} />` into a reference to a *baked
+ * variant* of that component (`Card__<hash>`), registering it in the registry so the DAG walk,
+ * the preview and the baker all see an ordinary component.
+ *
+ * This is the offline form of instance parameters: nothing executes at runtime, so a blueprint
+ * variable default that a graph applies is impossible. A variant is a second WBP asset with the
+ * overrides applied to the named children; identical props collapse to one asset via the hash.
+ *
+ * The rewrite happens on a deep copy: `toIr` hands back node objects that also live in the page
+ * module's JSX tree, so mutating them in place would leak the rewritten ref into the next call
+ * (`check` -> `preview` -> `bake` all re-prepare the same page in one process).
+ */
+export function expandVariants(ir: UmgIr, registry: ComponentRegistry): { ir: UmgIr; issues: Issue[] } {
+	const issues: Issue[] = [];
+	const copy: UmgIr = JSON.parse(JSON.stringify(ir)) as UmgIr;
+	const rewrite = (node: WidgetNode): void => {
+		if (node.type === 'UserWidgetRef' && node.props && Object.keys(node.props).length) {
+			const baseRef = node.ref ?? '';
+			const base = registry.byName.get(baseRef);
+			if (!base) {
+				// planComponents reports the missing ref with the author-facing message.
+				return;
+			}
+			const overrideFor = node.props;
+			const variantName = `${baseRef}__${stableHash(JSON.stringify(overrideFor))}`;
+			let variant = registry.byName.get(variantName);
+			if (!variant) {
+				const clone: UmgIr = JSON.parse(JSON.stringify(base.ir)) as UmgIr;
+				for (const [target, overrides] of Object.entries(overrideFor)) {
+					const targetNode = findWidget(clone.root, target);
+					if (!targetNode) {
+						issues.push({
+							code: 'E_IR_REF',
+							path: `${baseRef}.${target}`,
+							message: `<wbp ref="${baseRef}"> props target '${target}' is not a widget name in that component`,
+						});
+						continue;
+					}
+					if (overrides.text !== undefined) {
+						if (targetNode.type !== 'TextBlock' && targetNode.type !== 'RichTextBlock') {
+							issues.push({
+								code: 'E_IR_SCHEMA',
+								path: `${baseRef}.${target}`,
+								message: `props.${target}.text needs a text widget, got ${targetNode.type}`,
+							});
+							continue;
+						}
+						targetNode.text = { ...(targetNode.text ?? {}), default: String(overrides.text) };
+					}
+					if (overrides.color !== undefined) {
+						targetNode.style = { ...(targetNode.style ?? {}), color: String(overrides.color) };
+					}
+				}
+				variant = { name: variantName, file: base.file, ir: { ...clone, name: variantName } };
+				registry.byName.set(variantName, variant);
+			}
+			node.ref = variantName;
+			delete node.props;
+		}
+		for (const entry of node.children ?? []) rewrite(entry.widget);
+	};
+	rewrite(copy.root);
+	return { ir: copy, issues };
+}
+
 /**
  * Walks the reference graph breadth-first, then emits a post-order list: baking `A` that uses `B`
  * requires `B`'s asset to exist first, because the parent stores the component's *class*, and

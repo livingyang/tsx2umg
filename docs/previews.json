@@ -38,13 +38,13 @@
 				1920,
 				1080
 			],
-			"widgets": 14,
+			"widgets": 15,
 			"component": false,
 			"metric": {
 				"width": 1920,
 				"height": 1080,
-				"mean": 6.6643103780864195,
-				"over": 5.187355324074074,
+				"mean": 7.562015496399177,
+				"over": 5.956452546296297,
 				"threshold": 8
 			},
 			"gaps": [
@@ -111,19 +111,20 @@
 				980,
 				320
 			],
-			"widgets": 6,
+			"widgets": 8,
 			"component": false,
 			"metric": {
 				"width": 980,
 				"height": 320,
-				"mean": 0.34409757653061224,
-				"over": 0.6957908163265306,
+				"mean": 0.374609906462585,
+				"over": 0.7732780612244898,
 				"threshold": 8
 			},
 			"gaps": [
 				"`brush.margin` 是纹理比例（0–1）：0.25 在 64px 图上就是 16px 角，角尺寸不随控件缩放",
 				"下方 PlainStretch 是故意不带 `drawAs` 的整图拉伸对照，四角糊掉是正确结果",
-				"预览用 `-webkit-mask-box-image` 切片：Chromium/WebKit 能上色，其它浏览器降级到 `border-image`，几何对但 tint 丢"
+				"控件小于 2×角像素时两边行为一致：24×24 都成一个圆角团块、96×18 都是 pill（CSS `mask-box-image` 与 Slate 都按 `min(w,h)/2` 钳制角，残差只在下沿 1–2px 抗锯齿）",
+				"预览用 `-webkit-mask-box-image` 切片：Chromium/WebKit 能上色，其它浏览器降级到 `border-image`，几何对但 tint 丢（本机只装了 Chromium 内核，Firefox/Safari 这一支没有实测，见 ROADMAP §4.5）"
 			]
 		},
 		{
@@ -230,13 +231,13 @@
 				1920,
 				1080
 			],
-			"widgets": 14,
+			"widgets": 15,
 			"component": false,
 			"metric": {
 				"width": 1920,
 				"height": 1080,
-				"mean": 6.664212802211934,
-				"over": 5.187355324074074,
+				"mean": 7.5619047389403296,
+				"over": 5.956452546296297,
 				"threshold": 8
 			},
 			"gaps": [
@@ -303,19 +304,20 @@
 				980,
 				320
 			],
-			"widgets": 6,
+			"widgets": 8,
 			"component": false,
 			"metric": {
 				"width": 980,
 				"height": 320,
-				"mean": 0.344109268707483,
-				"over": 0.6957908163265306,
+				"mean": 0.37461947278911567,
+				"over": 0.7732780612244898,
 				"threshold": 8
 			},
 			"gaps": [
 				"`brush.margin` 是纹理比例（0–1）：0.25 在 64px 图上就是 16px 角，角尺寸不随控件缩放",
 				"下方 PlainStretch 是故意不带 `drawAs` 的整图拉伸对照，四角糊掉是正确结果",
-				"预览用 `-webkit-mask-box-image` 切片：Chromium/WebKit 能上色，其它浏览器降级到 `border-image`，几何对但 tint 丢"
+				"控件小于 2×角像素时两边行为一致：24×24 都成一个圆角团块、96×18 都是 pill（CSS `mask-box-image` 与 Slate 都按 `min(w,h)/2` 钳制角，残差只在下沿 1–2px 抗锯齿）",
+				"预览用 `-webkit-mask-box-image` 切片：Chromium/WebKit 能上色，其它浏览器降级到 `border-image`，几何对但 tint 丢（本机只装了 Chromium 内核，Firefox/Safari 这一支没有实测，见 ROADMAP §4.5）"
 			]
 		},
 		{
