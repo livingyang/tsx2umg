@@ -61,8 +61,27 @@ export function findEngine(): string {
 	);
 }
 
-/** Nearest `.uproject`: TSX2UMG_PROJECT first, then walking up from the working directory. */
-export function findProject(explicit?: string): string {
+/**
+ * The engine's short version tag (`4.27`, `5.7`), used to keep screenshots from different engines
+ * apart on disk. Best-effort: the web channel does not need an engine at all, so a missing install
+ * falls back to the pin or `unknown` instead of throwing.
+ */
+export function engineTag(): string {
+	const pin = process.env.TSX2UMG_ENGINE?.trim();
+	if (pin) return pin.replace(/^UE_/, '');
+	try {
+		return path.basename(findEngine()).replace(/^UE_/, '');
+	} catch {
+		return process.env.UE_ROOT ? path.basename(path.resolve(process.env.UE_ROOT)).replace(/^UE_/, '') : 'unknown';
+	}
+}
+
+/** Screenshots for one engine, so 4.27 and 5.7 comparisons never overwrite each other. */
+export function shotDir(engine = engineTag()): string {
+	return path.join('build', 'shots', engine);
+}
+
+/** Nearest `.uproject`: TSX2UMG_PROJECT first, then walking up from the working directory. */export function findProject(explicit?: string): string {
 	const candidate = explicit ?? process.env.TSX2UMG_PROJECT;
 	if (candidate) {
 		const resolved = path.resolve(candidate);

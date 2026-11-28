@@ -1,0 +1,10 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.7",
+	"Category": "",
+	"Description": "Second host project: same plugin, newer engine. Keeps its own Content/Generated so a 5.7 bake can never overwrite the 4.27 .uassets under Host/Content.",
+	"Plugins": [
+		{ "Name": "EditorScriptingUtilities", "Enabled": true },
+		{ "Name": "TSX2UMG", "Enabled": true }
+	]
+}

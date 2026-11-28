@@ -18,6 +18,9 @@
     "shot": "bun src/cli.ts shot /Game/Generated/UI/WBP_MainMenu",
     "verify": "bun src/cli.ts verify examples/main-menu.umg.tsx",
     "site": "bun src/cli.ts site",
+    "site:check": "bun src/cli.ts accept --ci",
+    "accept": "bun src/cli.ts accept",
+    "accept:fast": "bun src/cli.ts accept --no-verify",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test"
   },

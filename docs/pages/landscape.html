@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSX2UMG 竞品调研（2026-11） · TSX2UMG</title>
+<style>
+	:root { color-scheme: dark; }
+	body { margin: 0; background: #0b0b0f; color: #e8e8ef; font: 15px/1.72 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+	.wrap { max-width: 80ch; margin: 0 auto; padding: 28px 20px 64px; }
+	nav { margin-bottom: 22px; font-size: 13px; }
+	nav a { color: #7aa7ff; text-decoration: none; }
+	h1 { font-size: 24px; line-height: 1.35; margin: 0 0 18px; }
+	h2 { font-size: 19px; margin: 34px 0 12px; border-top: 1px solid #23232c; padding-top: 22px; }
+	h3 { font-size: 16px; margin: 24px 0 10px; color: #cdd6ff; }
+	h4, h5, h6 { font-size: 14.5px; margin: 18px 0 8px; color: #cdd6ff; }
+	p { margin: 10px 0; }
+	code { background: #191922; border: 1px solid #26262f; border-radius: 5px; padding: 1px 5px; font-size: 12.5px; font-family: Consolas, "Cascadia Mono", monospace; }
+	pre { background: #14141b; border: 1px solid #23232c; border-radius: 10px; padding: 12px 14px; overflow: auto; }
+	pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.6; }
+	table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13px; display: block; overflow-x: auto; }
+	th, td { border: 1px solid #23232c; padding: 7px 10px; text-align: left; vertical-align: top; }
+	th { background: #191922; color: #cdd6ff; font-weight: 600; }
+	blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid #2b4a86; color: #b9b9c6; background: #12121a; }
+	ul, ol { margin: 10px 0; padding-left: 22px; }
+	li { margin: 4px 0; }
+	a { color: #7aa7ff; }
+	hr { border: 0; border-top: 1px solid #23232c; margin: 26px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><a href="../index.html">← 返回对比站点</a></nav>
+<h1>TSX2UMG 竞品调研（2026-11）</h1>
+<p>调研目的：确认公网是否已有&quot;把某种创作格式离线烘焙成 UMG 蓝图&quot;的同类项目，据此判断 TSX2UMG 独立开源后是否仍有价值，以及该用哪句话介绍自己。</p>
+<p>调研时间：2026-11-28。检索范围：Fab/UE Marketplace、Epic 开发者社区、GitHub/Gitee、npm、MCP 目录。</p>
+<h2>1. 结论</h2>
+<p><strong>概念层没有空白，组合层有。</strong></p>
+<p>&quot;某格式 → UMG 蓝图&quot;已经是一个被反复实现过的品类，且 2026 年明显加速：Figma、PSD、<code>.pen</code>、<code>.llmui</code>(JSON)、MCP 直连，五种入口都有人做。所以&quot;网页/设计稿自动生成 UMG&quot;这句话本身不具备任何辨识度。</p>
+<p>但把范围收紧到下面四条同时成立，没有找到同款：</p>
+<ol><li>作者层是 <strong>TSX</strong>，用 <code>JSX.IntrinsicElements</code> 当白名单，<strong>编译期</strong>就能报&quot;这个标签/属性烘不出来&quot;；</li><li><strong>离线烘焙</strong>，产物只有 <code>WBP_*.uasset</code> + 自动导入的 Texture/FontFace，运行时模块为零；</li><li><strong>不锁引擎版本</strong>，跨 4.27–5.9 单插件（对手分别卡在 5.2–5.6、5.6–5.8、5.7+）；</li><li><strong>双渲染验收</strong>：网页侧截图与 UMG 侧截图同尺寸比对，用差异定位问题源。</li></ol>
+<p>价值判断：软著不查新颖性，登记照常；但开源推广必须把差异写死，否则会被读成&quot;又一个 Figma 转 UMG&quot;。真正的护城河在 <strong>IR 规范 + 烘焙器</strong>，不在 TSX 语法糖。</p>
+<h2>2. 同类项目清单</h2>
+<h3>2.1 Figma2UMG（Buvi Games，已 MIT 开源）</h3>
+<ul><li>入口：Figma REST API（需 access token），Content Browser 右键导入。</li><li>产物：<code>UBorder/USizeBox/UButton/UCanvasPanel/UHorizontalBox/UVerticalBox/UWrapBox/UTextBlock/UImage/UWidgetSwitcher/UUserWidget</code>；一个 Figma component → 一个 WBP；component 属性 → WBP 成员变量；变体 → <code>UWidgetSwitcher</code>；按钮状态用变体名映射 <code>FSlateBrush</code>。</li><li>规模：100+ C++ 类，Editor 模块。</li><li>限制：引擎 <strong>5.2–5.6</strong>；不支持动画；不支持 <code>UScrollBox/UListView</code>；渐变必须生成 <code>UMaterial</code>。</li><li>意义：证明了&quot;设计稿 → UMG&quot;能有商业价值，也证明了这条路的许可证可以走到 MIT；同时它是我们最强的&quot;开源先例&quot;，说明&quot;开源 + 软著&quot;不冲突。</li><li>来源：&lt;https://www.unrealengine.com/marketplace/en-US/product/figma2umg/questions&gt;、&lt;https://www.buvi.games/figma2umg&gt;</li></ul>
+<h3>2.2 UI Widget Builder（Sepinood / Ali Shantia，PSD 路线）</h3>
+<ul><li>入口：Photoshop JSX 导出器 → <code>layout.json</code> + <code>Textures/</code> → 插件导入。</li><li>产物：控件层级、根屏、可选蓝图交互逻辑（按钮点击、<code>WidgetSwitcher</code> 切页、Close on Key、音量/音乐、Slider/CheckBox/EditableText 辅助逻辑）；SafeZone/ScaleBox/SizeBox 包装；预设管理器 + 清理重导。</li><li>支持 UE <strong>5.6/5.7/5.8</strong>；编辑器专用。</li><li>关键立场与我们一致：文档明确写 &quot;generated widgets should be treated as generated output&quot;，重导会覆盖手改内容——这正是我们 §9.2「生成 WBP 不提供 <code>_Ext</code> 继承、与手工 WBP 互不相干」的同一结论。说明&quot;生成区隔离&quot;是行业共识，不是我们独有的风险点。</li><li>来源：&lt;https://sepinood.github.io/UIWidgetBuilder/&gt;、&lt;https://forums.unrealengine.com/t/ali-shantia-sepinood-ui-widget-builder/2732439&gt;</li></ul>
+<h3>2.3 Pencil2UMG（<code>.pen</code> → UMG，预编译编辑器模块）</h3>
+<ul><li>入口：Pencil 设计文件 <code>.pen</code>。</li><li>分发：GitHub Releases 提供预编译编辑器模块，不需要用户自备 C++ 工具链（这点比 Figma2UMG 友好）。</li><li>已被第三方 MCP 工具链封装为 <code>ue_pencil2umg_status / _install / ue_pencil_to_umg</code>，可由 Agent 一键安装并调用。</li><li>意义：<strong>&quot;被 MCP 封装&quot;已经是这个品类的事实标准</strong>。我们的 <code>check/ir/bake/shot</code> CLI + report 错误码，本质上就是为这件事准备的更硬的接口；但如果不主动写 MCP/Agent 用法，推广时会被 Pencil2UMG 抢走&quot;Agent 友好&quot;这个标签。</li><li>来源：&lt;https://lobehub.com/mcp/wellingfeng-ue-mcp-for-all-versions&gt;</li></ul>
+<h3>2.4 LLMDynamicUI（Yomin）——最直接的对手</h3>
+<ul><li>入口：<code>.llmui</code>（JSON），配套 <code>.llmschema</code>，Editor 面板一键生成。</li><li>能力：24 种控件（含 CommonUI：<code>CommonButton/CommonText/CommonBorder</code>、<code>BackgroundBlur</code>）、15 种缓动动画 + 自动播放/循环、<strong>JSON ↔ UMG 双向</strong>（可回导）、递归属性发现 50+ 属性、Editor 面板 + 运行期 API（AngelScript 建控件）。</li><li>规模：约 30 个 C++ 类，<strong>Runtime + Editor 双模块</strong>；依赖 CommonUI、EditorScriptingUtilities。</li><li>版本：<strong>5.7+</strong>（Windows only）。</li><li>生态：自带 skill 仓库，<code>ui</code> 能力可直接被 LLM Agent 调用，宣传语就是 &quot;One chat generated UMG widget&quot;。</li><li>判断：它已经占了&quot;LLM 出 JSON → UMG&quot;这条路，且比我们更早把 Agent 链路打通。与它正面竞争没有胜算，只能打它的三个缺口：<strong>无类型</strong>（JSON 写错要等烘焙才知道）、<strong>有运行期依赖</strong>（Runtime 模块 + AngelScript 运行期建控件）、<strong>5.7 起步</strong>（我们往 4.27 走）。</li><li>来源：&lt;https://forums.unrealengine.com/t/yomin-llmdynamicui/2729093&gt;</li></ul>
+<h3>2.5 UMGBridge（MCP + TCP 直连编辑器）</h3>
+<ul><li>形态：插件内起 TCP server（9999），JSON 命令增删改查控件、做动画、存资产、截图、由 UI 截图反推控件树。</li><li>定位：不是&quot;生成器&quot;，是&quot;远程操控器&quot;。与离线烘焙是两条路：它要求编辑器开着、蓝图已打开；我们要求编辑器以 commandlet 跑一次、产物落盘。</li><li>意义：说明&quot;AI 直接改 UMG&quot;的需求真实存在，但也证明这类方案受制于&quot;编辑器必须在线、GUI 状态不稳定&quot;。离线烘焙 + 幂等覆盖在 CI 里的优势是它们拿不到的。</li><li>来源：&lt;https://lobehub.com/ar/mcp/977908569-umgbridgeplugin&gt;</li></ul>
+<h3>2.6 Figma2Unreal（Phil-L-101，MIT，更早的社区版）</h3>
+<ul><li>形态：Python 脚本（65%）+ C++（31%），<code>pip install requests</code> 后跑 <code>runImportFigmaDoc.py</code>。</li><li>已知缺陷清单很有价值：只支持单个 canvas、重导覆盖且逐个弹对话框、控件引用不释放导致删改异常、父 WBP 需重启才刷新、不支持渐变/描边/高级布局、文本不换行、间距不准。</li><li>意义：这是&quot;Python 编排 + 直接改 UMG&quot;的失败样本集合，反向印证我们当初否决 Python 的判断；也提醒我们必须解决&quot;重导不弹窗、幂等、引用释放&quot;——我们已经用 commandlet + 确定性 GUID + <code>DeleteAsset</code> 重建做到了。</li><li>来源：&lt;https://gitee.com/ue5_1/Figma2Unreal&gt;</li></ul>
+<h2>3. 差异矩阵</h2>
+<table><thead><tr><th>维度</th><th>TSX2UMG</th><th>Figma2UMG</th><th>UI Widget Builder</th><th>LLMDynamicUI</th><th>UMGBridge</th></tr></thead><tbody><tr><td>作者入口</td><td><code>.umg.tsx</code>（TSX）</td><td>Figma REST</td><td>PSD → layout.json</td><td><code>.llmui</code> JSON</td><td>MCP/JSON 命令</td></tr><tr><td>作者层类型检查</td><td><strong>有</strong>（IntrinsicElements 白名单，编译期报错）</td><td>无</td><td>无（靠命名前缀约定）</td><td>无（schema 校验弱于类型）</td><td>无</td></tr><tr><td>产物</td><td><code>WBP_*.uasset</code> + Texture/FontFace</td><td>UMG + <code>UMaterial</code></td><td>WBP + 交互图</td><td>UMG + 动画 + CommonUI 资产</td><td>直接改已开资产</td></tr><tr><td>运行时模块</td><td><strong>零</strong></td><td>零（Editor）</td><td>零（Editor）</td><td><strong>有</strong>（Runtime + AngelScript）</td><td>零，但要求编辑器在线</td></tr><tr><td>引擎版本</td><td><strong>4.27–5.9</strong>（集中式条件编译）</td><td>5.2–5.6</td><td>5.6–5.8</td><td>5.7+</td><td>5.3+</td></tr><tr><td>文本/本地化</td><td><code>textKey</code> → <code>FText</code> 本地化键</td><td>无</td><td>UTF-8/RTL 文本导入</td><td>JSON 内联字符串</td><td>无</td></tr><tr><td>幂等/CI</td><td>commandlet + report 错误码 + 退出码 0/2/3</td><td>手动导入</td><td>清理重导（预设）</td><td>Editor 面板</td><td>需 GUI</td></tr><tr><td>验收手段</td><td><strong>双渲染截图比对</strong></td><td>无</td><td>无</td><td>无</td><td>截图（仅供人看）</td></tr></tbody></table>
+<h2>4. 对我们的意义（写进 README 的硬要求）</h2>
+<ol><li>开场句必须点名&quot;离线烘焙 / 零运行时 / 4.27–5.9&quot;，不要用&quot;web UI to Unreal&quot;这种无辨识度的说法。</li><li>必须带对比表，对象只列 Figma2UMG、UI Widget Builder、LLMDynamicUI 三家，其余指向本文档。漏掉对比 = 被当成同类。</li><li><strong>IR 规范必须独立成节并公开</strong>（<code>umg-ir/1</code> + <code>tsx2umg-assets/1</code>）。既然作者层可被替代，就让烘焙器成为底座：将来别人用 <code>.llmui</code> 或别的格式，也能落到我们的 baker 上。</li><li>补一份&quot;MCP/Agent 用法&quot;一节。Pencil2UMG 已经靠 MCP 封装拿到 Agent 友好的标签，我们的 CLI + report 本就更适合被封装，不写就等于放弃这个位置。</li><li>文档里&quot;生成区隔离、重导即覆盖&quot;的说法保持，但要引用 UI Widget Builder 的同样结论，表明这是行业共识而非我们的限制。</li></ol>
+<h2>5. 未覆盖 / 待跟踪</h2>
+<ul><li>未检索到任何 <strong>TSX/JSX 作为作者层</strong>的项目（多次换词检索均无命中）；这是当前最干净的一条差异化。</li><li>未核实 Fab 上是否还有付费的 &quot;HTML → UMG&quot; 产品（检索结果全被 Figma/PSD 类占满）；上线前再扫一次 Fab 的 &quot;Import/User Interface&quot; 分类。</li><li>LLMDynamicUI 已支持 5.7 双向导出，若其后续补上 4.27/5.x 兼容，需重新评估我们&quot;版本面&quot;优势的含金量。</li></ul>
+</div>
+</body>
+</html>

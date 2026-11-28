@@ -14,6 +14,13 @@ Host/Content/Generated/
 *.uproject.user
 *.sln
 
+# the 5.7 host mirrors the same layout (only the .uproject + Target.cs files are tracked)
+Host57/Binaries/
+Host57/Intermediate/
+Host57/DerivedDataCache/
+Host57/Saved/
+Host57/Content/Generated/
+
 # editors / OS
 .vscode/*
 !.vscode/extensions.json
@@ -28,6 +35,10 @@ tools/fixtures/out/
 Plugins/TSX2UMG/Binaries/
 Plugins/TSX2UMG/Intermediate/
 Host/Plugins/
+Host57/Plugins/
 
 # UE writes machine-specific tokens into Host/Config
 Host/Config/
+
+# UE writes the same machine-specific config into the 5.7 host
+Host57/Config/

@@ -905,26 +905,33 @@ bun src/cli.ts verify examples/main-menu.umg.tsx --assets build/assets.json     
 2. **内容整体偏移**：umg 的 MenuBox 内容中心落在 x≈828，设计点在 960，偏左约 130px；Canvas slot 的 anchor/offset 换算在 `ApplyCanvasSlot` 里还有一处没对齐（怀疑是 `SetSize` 与 `bAutoSize` 的组合）。
 3. **字体度量**：同一份 TTF、同一 `size:72`，web 标题宽 340、umg 宽 455。这条正是 §10.4 里"umg ↔ web 最该接近 0"的项，需要按"外框尺寸与断行点"逐字比对，而不是看整图。
 
+> 以上三条当日即修（canvas offsets §4.4、VBox 子项宽度 §4.4、字体 4/3 点换算 §4.5），这段保留的是走查当时的观察，不是现存 gap。
+
 #### 10.4.2 把比对自动化：`docs/` 就是 Pages 站点（2026-11-28 落地）
 
-`verify` 之后跑 `bun src/cli.ts site`（仓库内 `bun run site`，cwd 同 `tools/tsx2umg`），把 `build/shots/` 里的截图对发布成站点：
+`verify` 之后跑 `bun src/cli.ts site`（仓库内 `bun run site`，cwd 同 `tools/tsx2umg`），把 `build/shots/<引擎>/` 里的截图对发布成站点：
 
 ```
-build/shots/{web,umg}_<slug>.png  →  docs/previews/<slug>/{web,umg}.png
-                                  +  docs/previews.json      # 页面清单，元数据来自 build/<slug>.ir.json
-                                  +  docs/index.html         # 自包含 viewer（数据内联，无 CDN / 无构建链）
+build/shots/<引擎>/{web,umg}_<slug>.png  →  docs/previews/<引擎>/<slug>/{web,umg}.png
+                                          +  docs/previews.json   # 页面清单，元数据来自 build/<slug>.ir.json
+                                          +  docs/index.html      # 自包含 viewer（数据内联，无 CDN / 无构建链）
+                                          +  docs/pages/*.html    # docs/*.md 渲染出的站内页
 ```
 
 - 发布方式是 **Pages「Deploy from a branch」→ `main` / `/docs`**：仓库设置里选分支目录即可，不需要任何 workflow，也不构建任何东西——站点内容等于提交进仓库的字节。`site` 会写一个空的 `docs/.nojekyll`，让 Pages 跳过 Jekyll（`previews/`、`previews.json` 原样发布，`.md` 不做渲染），顺带省掉一次部署等待。仓库里因此**没有** `pages.yml`：分支部署与 Actions 部署二选一，不要同时开。
-- viewer 提供三种对比：**并排**（左 web / 右 4.27）、**滑块**（`clip-path` 揭示，← → 微调）、**差异**（canvas 逐像素相减，|Δ|×4 放大输出，黑色=一致）。`1:1` 开关切到原始像素尺寸。深链接：`?page=<slug>&mode=side|slider|diff&split=<0-100>`，便于单模式截图与评审。
-- 差异视图在浏览器里**实时算**指标（每通道平均 |Δ|、>8 的像素占比），全分辨率、不做采样。这也顺带回答了 §12.3 里"要不要落 `metrics.json`"：不落文件，站点每次打开都重算，避免又一个会过期的数字。当前三页实测：`main-menu` 1.51/255、1.35%；`component-host` 6.71、5.24%；`controls-gallery` 6.79、7.03%（残差集中在文字抗锯齿与 `checkbox/slider/spinbox` 的引擎皮肤）。
-- 只有**成对存在**的截图会被发布（单边截图直接跳过），上一次运行留下而本次已不存在的页面目录会被清理，`docs/` 不会带死链。三页验收页之外，`stat-card` 这类组件页不单独发布——组件在 `component-host` 里以实例形态呈现。
+- 引擎是一等维度：`build/shots/4.27/`、`build/shots/5.7/` 并存，viewer 的引擎选择器直接来自这些目录，同一页可以横向比"4.27 烘的 vs 5.7 烘的"。旧的扁平 `build/shots/` 布局仍被识别（当作 4.27），不会因为升级脚本而丢历史截图。
+- viewer 提供三种对比：**并排**（左 web / 右该引擎）、**滑块**（`clip-path` 揭示，← → 微调）、**差异**（canvas 逐像素相减，|Δ|×6 放大输出，黑色=一致）。`1:1` 开关切到原始像素尺寸。深链接：`?engine=<ver>&page=<slug>&mode=side|slider|diff&split=<0-100>&t=<threshold>`，便于单模式截图与评审。
+- 差异视图是**诊断**而不只是合格证：(a) 阈值框 0–64（默认 8）决定多少差异留下，改阈值立刻看到"红色区域"是抗锯齿噪声还是结构差异；(b) 逐列/逐行剖面画超阈像素计数，峰值那一行/列就是没对齐的控件；(c) 整体最优位移（±4 采样、480 宽下采样，常数与 `src/metrics.ts` 的 `bestShift()` 一致）告诉你"整页平移"还是"局部没对齐"。指标在浏览器里**实时算**（每通道平均 |Δ|、>阈像素占比），全分辨率、不做采样；构建时另算一份写进 `previews.json` 作为基线展示，两者应当一致（同一套算法在 Node 与浏览器各实现一次，`png.ts` 零依赖解码）。
+- 门禁：`bun src/cli.ts accept` 逐页重出（含 `--component` 组件页）→ 重建站点 → 按 `tools/tsx2umg/accept-baseline.json` 断言 `mean` 与 `over`，留 0.6/1.2 的容差吸收跨机器噪声，超限 exit 2。`--ci` 只查已提交的 `docs/`（manifest↔文件↔viewer、每页有基线、`.nojekyll`、无外链、体积上限），跑在 `ci.yml` 里。这就回答了 §12.3 里"要不要落 `metrics.json`"：**不给人看的报告**不落文件，给人看的是站点实时值；落盘的只有断言输入（基线）。
+- 已知差异写在页内（`gaps` 字段），`docs/*.md` 会被渲染成站内页并带导航，`pruneNested` 只清理过期产物、**永不删 `docs/*.md`**。只有**成对存在**的截图会被发布（单边截图直接跳过），上一次运行留下而本次已不存在的页面目录会被清理，`docs/` 不会带死链。
+- 当前五页实测（t=8，全分辨率，4.27 / 5.7 几乎同值）：`main-menu` 1.48/255·1.31%、`component-host` 6.66·5.19%、`controls-gallery` 6.74·6.98%、`stat-card` 9.90·8.56%、`stat-pair` 9.73·8.41%（残差集中在文字抗锯齿与 `checkbox/slider/spinbox` 的引擎皮肤；4.27 与 5.7 只差在小数第二位 → 残差是 web-vs-UMG 而非引擎漂移）。位移读数 `component-host` (8,4)、`controls-gallery` (0,4)、`main-menu` (0,0)，对齐后只降约 20%，倾向缩放/留白差而非纯平移，待核对 render target 与 DPI。
+- `file://` 直开 `docs/index.html` 时并排/滑块正常，但差异视图会因 canvas 跨源污染拿不到像素——viewer 会给明确提示（起本地静态服务或给浏览器加 `--allow-file-access-from-files`），线上 Pages 不受影响。
 
 ---
 
 ## 11. 风险（按发生概率排序）
 
-1. **版本跨度是最大风险**：4.27 → 5.9 跨三代 API（`WidgetTree` 归谁、变量表怎么建、工厂与 Slot 签名都变过）。对策：分代适配（§3.3）+ 版本矩阵 CI + `.uplugin` 明确声明支持范围，编不过就报"未验证"，绝不静默产坏资产。本地目前只有 5.0/5.7/5.8，**4.27 与 5.9 需要先装引擎再谈"支持"**。
+1. **版本跨度是最大风险**：4.27 → 5.9 跨三代 API（`WidgetTree` 归谁、变量表怎么建、工厂与 Slot 签名都变过）。对策：分代适配（§3.3）+ 版本矩阵 CI + `.uplugin` 明确声明支持范围，编不过就报"未验证"，绝不静默产坏资产。本地已有 4.27 / 5.5 / 5.7；**4.27 与 5.7 已编译并出图验证**（5.7 只剩 3 处 deprecated 警告，见 `docs/HANDOFF.md` §5.12），5.0–5.6 与 5.9 仍需要先装引擎再谈"支持"。
 2. **Commandlet 无头环境差异**：`-unattended` 下任何弹 Slate 对话框的路径（`CreateAsset` 命名冲突、导入器替换确认）都会让 CI 挂住。对策：M1 就以 Commandlet 为主入口跑通 CI，同时关掉所有交互式提示，不维护"手点编辑器"的第二套流程。
 3. **创建 WBP 的稳定性**：`UWidgetBlueprintFactory` 在不同版本/无头模式下行为不完全一致。对策：把"复制空白模板 WBP 再清空控件树"作为等价实现放进 Compat 层，哪个稳用哪个（对外接口不变）。
 4. **资产导入设置差异**：`UAssetImportTask` 的 `Factory` / `Options` 在 4.x 与 5.x 字段不同。对策：导入后直接改纹理对象属性（`TextureGroup` / `MipGenSettings` / `CompressionSettings` / `SRGB`）再保存，不依赖工厂选项。

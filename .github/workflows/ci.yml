@@ -30,6 +30,12 @@ jobs:
           bun src/cli.ts ir examples/main-menu.umg.tsx --out build/ci.ir.json
           diff -u test/fixtures/main-menu.ir.json ../../build/ci.ir.json
       - run: bun run preview
+      - name: committed docs/ site is self-consistent
+        # The Pages site is built from screenshots this job cannot render (no UE here), so it
+        # checks what the push actually ships: the manifest agrees with the files on disk, the
+        # viewer embeds every page, .nojekyll is present, no external script/CSS crept in,
+        # every previewed page has an acceptance baseline, and docs/ stays inside its budget.
+        run: bun run site:check
 
   plugin-source:
     # Compiling the plugin needs a UE installation, which CI does not have.

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交接文档 — TSX2UMG（2026-11-28 归档） · TSX2UMG</title>
+<style>
+	:root { color-scheme: dark; }
+	body { margin: 0; background: #0b0b0f; color: #e8e8ef; font: 15px/1.72 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+	.wrap { max-width: 80ch; margin: 0 auto; padding: 28px 20px 64px; }
+	nav { margin-bottom: 22px; font-size: 13px; }
+	nav a { color: #7aa7ff; text-decoration: none; }
+	h1 { font-size: 24px; line-height: 1.35; margin: 0 0 18px; }
+	h2 { font-size: 19px; margin: 34px 0 12px; border-top: 1px solid #23232c; padding-top: 22px; }
+	h3 { font-size: 16px; margin: 24px 0 10px; color: #cdd6ff; }
+	h4, h5, h6 { font-size: 14.5px; margin: 18px 0 8px; color: #cdd6ff; }
+	p { margin: 10px 0; }
+	code { background: #191922; border: 1px solid #26262f; border-radius: 5px; padding: 1px 5px; font-size: 12.5px; font-family: Consolas, "Cascadia Mono", monospace; }
+	pre { background: #14141b; border: 1px solid #23232c; border-radius: 10px; padding: 12px 14px; overflow: auto; }
+	pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.6; }
+	table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13px; display: block; overflow-x: auto; }
+	th, td { border: 1px solid #23232c; padding: 7px 10px; text-align: left; vertical-align: top; }
+	th { background: #191922; color: #cdd6ff; font-weight: 600; }
+	blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid #2b4a86; color: #b9b9c6; background: #12121a; }
+	ul, ol { margin: 10px 0; padding-left: 22px; }
+	li { margin: 4px 0; }
+	a { color: #7aa7ff; }
+	hr { border: 0; border-top: 1px solid #23232c; margin: 26px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><a href="../index.html">← 返回对比站点</a></nav>
+<h1>交接文档 — TSX2UMG（2026-11-28 归档）</h1>
+<p>本文件是当前状态快照：做了什么、验证到什么程度、哪里还有坑、下一步按什么顺序推。设计层面的完整契约在 <code>docs/web-to-umg-design.md</code>（尤其 §10.4.1 记录了最近的实测结论），本文件只写&quot;接手时立刻需要知道的事&quot;。</p>
+<hr>
+<h2>1. 一句话现状</h2>
+<p><code>TSX (.umg.tsx) → IR → C++ 插件烘焙 → 原生 WBP + 自动导入 Texture/Font</code> 这条链路已经端到端跑通，并且有了<strong>双出图验收</strong>（web 通道 + UMG 通道各一张 PNG，颜色已对齐到 ≤2/255）。剩下的是布局/度量层面的四条 parity 差异，不是&quot;跑不通&quot;，是&quot;两边不一致&quot;。</p>
+<hr>
+<h2>2. 仓库与环境</h2>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>仓库</td><td>当前工作副本 <code>C:\Developer\github\tsx2umg</code>（remote <code>origin</code> = https://github.com/livingyang/tsx2umg，<strong>public</strong>，main 已推送含 tag）</td></tr><tr><td>引擎</td><td><strong><code>C:\Program Files\Epic Games\UE_4.27</code>（4.27.2，已验收）</strong>；本机另有 <code>UE_5.5</code> / <code>UE_5.7</code></td></tr><tr><td>编译器</td><td>仅 VS2022（MSVC 14.36 / 14.38 / <strong>14.43</strong>，无 VS2019 / 14.29）。4.27 用 14.43 编过，只有一条 &quot;newer than Visual Studio 2019&quot; 的警告，无需装 14.29</td></tr><tr><td>工具链</td><td>Bun 1.4.0、Node 22、TypeScript 5.9.3</td></tr><tr><td>Shell</td><td><strong>PowerShell 7（pwsh）</strong>，本机 Bash 不可用</td></tr><tr><td>插件性质</td><td>纯 C++、<code>Type: Editor</code> 模块；不引 Python、不依赖第三方插件（<code>mem://preference/p1_AQKSQnCcThY</code>）</td></tr></tbody></table>
+<p>Host 工程是 Blueprint-only 空工程（<code>EngineAssociation &quot;4.27&quot;</code>），只为了让插件有地方挂载；<code>Host/Plugins/TSX2UMG</code> 是指向仓库 <code>Plugins/TSX2UMG</code> 的 junction（已 gitignore，用 <code>scripts/link-host.ps1</code> 重建）。</p>
+<hr>
+<h2>3. 目录结构</h2>
+<pre><code>Plugins/TSX2UMG/Source/TSX2UMG/
+  Private/TSX2UMGModule.cpp       模块注册（Editor-only）
+  Private/TSX2UMGCommandlet.cpp   入口：-run=TSX2UMG（读 IR、调度下面的处理链）
+  Private/TSX2UMGRunner.cpp       单次烘焙的编排：资产 → 控件树 → 保存
+  Private/TSX2UMGImporter.cpp     纹理 / 字体导入（ImageWrapper 解码、UFontFace+UFont）
+  Private/TSX2UMGBuilder.cpp      IR -&gt; WidgetTree（slot、brush、text、font）
+  Private/TSX2UMGCompat.cpp       跨版本包装（SetLayout / SetPadding / ApplyBoxAlign…）
+  Private/TSX2UMGShot.cpp         通道 B：FWidgetRenderer automation test + PNG 读回
+tools/tsx2umg/                    Bun workspace（作者侧全部工具）
+  src/{load,jsx-runtime,page,check,preview,serve,unreal,shot-web,cli}.ts
+           load.ts 负责 TSX import + 类型检查，编译期白名单在 jsx-runtime.ts 的 JSX 类型里
+  test/{ir,check,preview,controls}.test.ts    17 个用例
+  test/fixtures/main-menu.ir.json            golden IR（CI 逐字节比对）
+  examples/{main-menu,controls-gallery,bgtest,redtest}.umg.tsx
+           controls-gallery.umg.tsx = 全控件验收页（20 种控件一页出图）
+Host/Host.uproject               空宿主工程
+docs/                            设计文档 / 竞品调研 / 提取计划 / 本文件
+scripts/{link-host.ps1,link-host.sh,make-fixtures.ps1}
+build/                           全部产物（gitignore）</code></pre>
+<hr>
+<h2>4. 命令速查</h2>
+<pre><code class="lang-powershell">$env:UE_ROOT=&quot;C:\Program Files\Epic Games\UE_4.27&quot;
+$env:TSX2UMG_ENGINE=&quot;4.27&quot;          # 否则 discover 会挑较新的 5.5/5.7
+$env:TSX2UMG_PROJECT=&quot;C:\Developer\github\tsx2umg\Host\Host.uproject&quot;
+cd C:\Developer\github\tsx2umg\tools\tsx2umg
+
+bun src/cli.ts check   examples/main-menu.umg.tsx
+bun src/cli.ts preview examples/main-menu.umg.tsx --assets build/assets.json
+bun src/cli.ts bake    examples/main-menu.umg.tsx --assets build/assets.json --force
+bun src/cli.ts shot    /Game/Generated/UI/WBP_MainMenu --out build/shots/4.27/umg_main-menu.png --size 1920x1080
+bun src/cli.ts shot-web examples/main-menu.umg.tsx --assets build/assets.json
+bun src/cli.ts verify  examples/main-menu.umg.tsx --assets build/assets.json   # 一次出两张图
+bun src/cli.ts verify  examples/components/stat-card.umg.tsx --component       # 组件页 → /Game/Generated/UI/Components
+bun src/cli.ts site                                                           # build/shots/&lt;引擎&gt;/ → docs/（Pages 站点）
+bun src/cli.ts accept                                                         # 五页重出 + 站点重建 + 基线门禁
+bun src/cli.ts accept --ci                                                    # 只查已提交 docs/（无引擎，CI 用）
+
+bun test; bunx tsc --noEmit</code></pre>
+<p>截图目录按引擎分：<code>unreal.ts</code> 的 <code>engineTag()</code>（<code>TSX2UMG_ENGINE</code> 优先，否则引擎安装目录名去 <code>UE_</code> 前缀）决定 <code>build/shots/&lt;tag&gt;/</code>。切引擎只要改 <code>UE_ROOT</code>/<code>TSX2UMG_ENGINE</code>/<code>TSX2UMG_PROJECT</code> 三个变量；5.7 用 <code>Host57/Host57.uproject</code>（<code>Host57/Plugins</code> 是指向仓库 <code>Plugins/</code> 的 junction），它有自己的 <code>Content/Generated</code>，不会覆盖 4.27 的 uasset。</p>
+<p><code>UE_ROOT</code> 必须指到具体版本（4.27 / 5.5 / 5.7 都在本机），<code>TSX2UMG_ENGINE</code> 只是双保险：不含它时 <code>findEngine()</code> 按版本号倒序取第一个，会挑中 5.7。</p>
+<p>首次跑序列要先 <code>pwsh scripts/link-host.ps1</code>（建 junction）和 <code>pwsh scripts/make-fixtures.ps1</code>（生成 <code>build/art/bg.png</code>、<code>title.ttf</code>、<code>build/assets.json</code>）；两者产物都在 gitignore 内，换机器要重做。</p>
+<p>插件编译（4.27，增量约 8s）：</p>
+<pre><code class="lang-powershell">&amp; &quot;C:\Program Files\Epic Games\UE_4.27\Engine\Build\BatchFiles\Build.bat&quot; HostEditor Win64 Development `
+  -Project=&quot;C:\Developer\github\tsx2umg\Host\Host.uproject&quot; -WaitMutex</code></pre>
+<p>5.7 编译（首次约 70s，产出 <code>UnrealEditor-TSX2UMG.dll</code>，与 4.27 的 <code>UE4Editor-TSX2UMG.dll</code> 并存）：</p>
+<pre><code class="lang-powershell">&amp; &quot;C:\Program Files\Epic Games\UE_5.7\Engine\Build\BatchFiles\Build.bat&quot; Host57Editor Win64 Development `
+  -Project=&quot;C:\Developer\github\tsx2umg\Host57\Host57.uproject&quot; -WaitMutex</code></pre>
+<p>日志：<code>build/bake.log</code>、<code>build/shot.log</code>；引擎日志 <code>Host/Saved/Logs/Host.log</code>（带 <code>-log</code> 时 stdout 几乎为空，必须读这个文件）。</p>
+<hr>
+<h2>5. 已完成并验证</h2>
+<ol><li><strong>IR 一致性</strong>：迁移后新仓库产出的 IR 与旧仓库 hash 完全相同。</li><li><strong>烘焙</strong>：<code>WBP_*.uasset</code> 落在 <code>/Game/Generated/UI</code>，变量名由 IR 指定，重复烘焙 GUID 稳定。</li><li><strong>纹理（灰度问题已解决）</strong>：自解码 PNG → 只填 <code>Source</code> 的 BGRA8 资产 → shot 侧检测 <code>GetSizeX()!=PlatformData-&gt;SizeX</code> 时重建设备资源 → brush 显式 <code>SetResourceObject</code> + <code>ImageType=FullColor</code>。主菜单渐变正常出图。</li><li><strong>字体两端同步</strong>：同一份 TTF，UE 侧 <code>UFontFace</code> + <code>UFont</code>(Runtime composite)，预览侧 <code>@font-face</code> 注册 <code>asset-&lt;Name&gt;</code>；标题不再出现 <code>BASIC LATIN</code> 方框。</li><li><strong>通道 A 接入 CLI</strong>：<code>shot-web</code> 成为一等命令，<code>verify</code> 同时产出 <code>web_<em>.png</code> 与 <code>umg_</em>.png</code>。</li><li><strong>颜色空间</strong>：shot 改为&quot;读原始字节 → 当线性值 → sRGB 编码&quot;，<code>bUseGammaCorrection</code> 保持 false。同点位与 web 误差 ≤2/255。</li><li><strong>预览侧字体 bug</strong>：inline style 里的双引号截断属性导致 <code>font-size</code> 丢失（标题按 16px 渲染），已改单引号。</li><li><strong>4.27（G1）闭环已跑通</strong>（2026-11-28，引擎 4.27.2 + MSVC 14.43）：插件编译 8s，<code>check</code> → <code>bake</code>（8 widgets / 2 vars / 2 assets）→ <code>shot</code> + <code>shot-web</code> 两张图均正常出图，<code>verify</code> 退出码 0；重跑 <code>bake</code> 显示 <code>assets=0/2</code>（两张均为 reimported，幂等性成立）。4.27 的差异全部收敛在 <code>TSX2UMGCompat.cpp</code>，<code>Builder</code> / <code>Importer</code> / <code>Shot</code> 零 <code>#if</code>（CI 守卫仍通过）。</li><li><strong>控件白名单扩到 20 种并全量出图</strong>（2026-11-28）：<code>examples/controls-gallery.umg.tsx</code> 一页实例化全部标签（canvas/vbox/hbox/overlay/grid/uniformgrid/wrap/scroll/switcher/sizebox/scalebox/border/button/checkbox/slider/spinbox/progress/image/text/richtext/spacer），4.27 下 <code>verify</code> 产出 <code>bake 119 widgets / 7 vars</code>，<code>build/shots/{web,umg}_controls-gallery.png</code> 两张图控件全部可见。配套：<code>check.ts</code> 按父控件校验 slot 键、按控件校验 <code>control</code> 键；<code>ApplySlot</code> 扩到 Grid/UniformGrid/Wrap/Scroll/Switcher/Border/SizeBox/ScaleBox slot；<code>ApplyControl</code> 承接 percent/value/min/max/index/stretch/orientation/padding；<code>controls.test.ts</code> 新增 5 个用例（含&quot;全部类型都出现&quot;&quot;非法 control 键&quot;&quot;非法 slot 字段&quot;）。<strong><code>&lt;richtext&gt;</code> 必须显式给 <code>font</code></strong>（URichTextBlock 无 Slate 兜底字体，缺字体时每字符渲染成一个缺字方块）。</li></ol>
+<ol><li><strong>子 WBP 全链路 + 布局语义修正</strong>（2026-11-28，4.27）：<code>&lt;wbp ref=&quot;Card&quot; /&gt;</code> 端到端跑通——<code>src/components.ts</code> 的 <code>planComponents</code>（DFS 后序、环检测、缺失 <code>E_IR_REF</code>）→ <code>cmdBake</code> 先烘组件（<code>/Game/Generated/UI/Components/WBP_&lt;Name&gt;</code>）再烘页面 → C++ <code>ResolveComponentClass</code>（必须 <code>_C</code> 类路径）→ 预览按实例 rect 内联子树。验收页 <code>examples/component-host.umg.tsx</code> 四种放置（canvas 槽 / 组件里套组件 / vbox+SizeBox / 两个并排）5 个实例 rect 全部精确：<code>Host_StatCard 560×260</code>、<code>Host_StatPair 1140×260</code>（内含 <code>PairLeft/Right 560×260</code>）、<code>Size_HostCard 520×240</code>、<code>Host_A/B 480×220</code>。同步修掉三个长期偏差：canvas offsets 换算（§4.4）、字体 point/px 4/3（§4.5）、progress bar 皮肤统一（§4.5）。<code>bun test 22 pass</code>，两页 <code>verify</code> 退出码 0。</li></ol>
+<ol><li><strong><code>docs/</code> 即 Pages 站点：引擎感知的 Web vs UMG 对比 viewer</strong>（2026-11-28 首版，同日扩成诊断版）：<code>src/site.ts</code> 的 <code>buildSite()</code> 扫 <code>build/shots/&lt;引擎&gt;/</code>（同时兼容旧的扁平布局，视为 4.27），把成对截图拷到 <code>docs/previews/&lt;引擎&gt;/&lt;slug&gt;/</code>，写 <code>docs/previews.json</code>（每页带 <code>engine/slug/title/design/widgets/component/metric/gaps</code>）与自包含的 <code>docs/index.html</code>。三种模式：<strong>并排 / 滑块（clip-path，← → 微调）/ 差异</strong>；引擎选择器直接来自磁盘上的目录，切引擎不重建。差异模式是诊断工具：阈值框（0–64，默认 8）决定多少差异留下，逐列/逐行剖面 canvas 给出&quot;哪一行/哪一列没对齐&quot;，<code>bestShift()</code> 搜 ±4 采样（480 宽下采样，与 <code>src/metrics.ts</code> 同常数）报整体最优位移。每页还带构建时基线数值（<code>src/png.ts</code> 零依赖解码 + <code>src/metrics.ts</code> 计算的均值/&gt;阈占比）、已知差异列表、<code>docs/<em>.md</code> 渲染成的站内页（<code>src/md.ts</code>，导航 + 暗色排版，<code>pruneNested</code> 只清理过期产物、永不删 <code>docs/</em>.md</code>），以及深链接 <code>?engine=&amp;page=&amp;mode=&amp;split=&amp;t=</code>。</li></ol>
+<ol><li><strong>5.7 进来成为第二个引擎维度</strong>（2026-11-28）：新建 <code>Host57/</code>（<code>EngineAssociation 5.7</code>，<code>Source/Host57{,Editor}.Target.cs</code>，<code>Plugins</code> junction 到仓库 <code>Plugins/</code>），5.7 编译一次通过（只余 <code>C4996</code> deprecated 警告：<code>UFont::CompositeFont</code>、<code>UScaleBoxSlot::SetPadding</code>、<code>UProgressBar::WidgetStyle</code> —— 都不是错误，但升到下个大版本前要换成 getter/setter）。五页在 5.7 上全部 <code>verify</code> 成功，站点因此有 10 个（页 × 引擎）组合；5.7 的数值与 4.27 只差在小数第二位（<code>controls-gallery</code> 6.72 vs 6.74），说明残差来自 web-vs-UMG 而不是引擎-vs-引擎。</li></ol>
+<ol><li><strong>阈值门禁 <code>accept</code> + CI 站点自检</strong>（2026-11-28）：<code>src/accept.ts</code> 的 <code>evaluateBaseline()</code> 是纯函数（5 个单测覆盖 ok/fail/new/无图），<code>cli.ts</code> 的 <code>accept</code> 先逐页 <code>verify</code>（含 <code>--component</code> 两页），再 <code>buildSite</code>，最后按 <code>tools/tsx2umg/accept-baseline.json</code>（每页 <code>mean</code>/<code>over</code> + <code>tolerance: {mean 0.6, over 1.2}</code>，用来吸收跨机器渲染噪声）断言，超限 exit 2。<code>--update</code> 重录基线、<code>--no-verify</code> 复用磁盘截图、<code>--ci</code> 走 <code>checkSiteArtifacts()</code>：manifest↔文件↔viewer 一致、每页都有基线、<code>.nojekyll</code> 存在、无外链 script/CSS、<code>docs/</code> ≤8MB。<code>ci.yml</code> 的 author-side 作业加了 <code>bun run site:check</code>。</li></ol>
+<p>顺带去掉两个噪声源：<code>shot-web</code> 现在传 <code>{hud:false}</code> 渲染（预览页底部的 <code>page · 1920×1080 · N texts · layout preview only</code> 那一条在差异里就是一条无意义的带），web 五张重出后 <code>main-menu</code> 1.51→1.48、<code>component-host</code> 6.71→6.66、<code>controls-gallery</code> 6.79→6.74；<code>docs/index.html</code> 用 <code>file://</code> 打开时差异视图会因画布跨源污染失败，现在有明确提示（本地请起静态服务），并排/滑块不受影响。</p>
+<p>当前最佳产物：<code>build/shots/4.27/{web,umg}_{component-host,controls-gallery,stat-card,stat-pair}.png</code>（<code>build/shots/5.7/</code> 同一套），站点入口 <code>docs/index.html</code>。</p>
+<hr>
+<h2>6. 已知未解决（按优先级）</h2>
+<p><strong>已修复，不要再当 gap 追</strong>（2026-11-28，详见设计文档 §4.4/§4.5/§4.6）：</p>
+<ul><li><strong>&quot;UMG 内容整体左偏 / 卡片比设计宽&quot;</strong>：根因是 <code>UCanvasPanelSlot</code> 的 <code>Offsets.Right/Bottom</code> 是非拉伸轴上的<strong>宽高</strong>而不是右下边（<code>SetSize</code> 就是写 <code>Right = Size.X</code>）。烘焙器现在按轴换算（拉伸轴才当 margin）。原样透传时每个 canvas 子项都大出一个 left/top 偏移，<code>Host_StatCard</code> 槽 560×260 实测 640×436。</li><li><strong>&quot;VBox 子项宽度语义不一致&quot;</strong>：UMG 侧本来就是&quot;内容宽 + Border 自身对齐&quot;，是 web 预览把内容控件当 fill 了。预览改为读父控件 <code>control.hAlign/vAlign</code> 做 shrink-wrap。</li><li><strong>&quot;按钮底色偏暗&quot;</strong>：<code>UButton::SetBackgroundColor</code> 只是乘数，叠在引擎自带渐变刷子上 → 暗约 0.75 倍。现在整份 <code>FButtonStyle</code> 换成 flat brush（§4.5），实测烘焙色与设计色差 ≤1/255；同点位 <code>bg 22,22,28 / button 46,108,223 / tile 46,108,223</code> vs web <code>21,21,28 / 45,108,223 / 45,108,223</code>。</li><li><strong>&quot;字体度量差 115px&quot;</strong>：<code>FSlateFontInfo::Size</code> 是 point（96dpi → 4/3 px），IR 里的 size 是设计像素，C++ 侧已 <code>round(px*0.75)</code>。</li><li><strong>&quot;Grid/UniformGrid 子项落成内容尺寸&quot;</strong>：不是 bug，是 Slate 的真实行为（轨道按内容定尺寸）。画廊改为格子内显式 <code>&lt;sizebox&gt;</code> 给尺寸，预览轨道改 <code>auto</code> + start 对齐。</li><li><strong>&quot;ScrollBox 内容被裁切&quot;</strong>：给外层 <code>&lt;sizebox height&gt;</code> 收口即可两边一致（画廊 <code>Size_Scroll=150</code> 只露 4 行）。</li></ul>
+<p>剩下的：</p>
+<ol><li><strong><code>Overlay</code> 两层文字叠印</strong>：画廊里像重影，属预期（Overlay 就是叠），不是偏差。</li><li><strong><code>CheckBox</code>/<code>Slider</code>/<code>SpinBox</code> 仍是引擎默认皮肤</strong>：行为一致、外观差（4.27 的勾选框是原生小方块、滑块手柄是方块）。要彻底一致得像 progress/button 一样换 flat brush 并自绘 mark。</li><li><strong>子 WBP 的实例 props（蓝图变量默认值）</strong>：v1 明确不做，需要 <code>FBPVariableDescription</code>。</li><li><strong><code>list/tile/tree/combo/retainer/blur</code> 仍未进白名单</strong>：子 WBP 只是前置条件之一；ListView/TileView/TreeView 还需要 entry widget 实现 <code>IUserObjectListEntry</code> 与运行时 item 数据源，纯编辑器烘焙给不出条目。</li></ol>
+<p><strong>待用户拍板</strong></p>
+<ul><li><code>verify</code> 是否要量化差异：<strong>已定，不落 <code>metrics.json</code></strong>——<code>docs/</code> 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + &gt;阈像素占比），避免又一个会过期的数字文件。唯一的例外是 <code>tools/tsx2umg/accept-baseline.json</code>：它不是给人看的报告，是 <code>accept</code> 的断言输入。当前值（t=8，全分辨率，4.27）：<code>main-menu</code> 1.48/255、1.31%；<code>component-host</code> 6.66、5.19%；<code>controls-gallery</code> 6.74、6.98%；<code>stat-card</code> 9.90、8.56%；<code>stat-pair</code> 9.73、8.41%（残差集中在文字抗锯齿与 checkbox/slider/spinbox 引擎皮肤；两个组件页偏高，是组件页里文字占比大）。</li><li><strong>位移读数只降 ~20%</strong>：<code>component-host</code> 最优位移 (8,4)、<code>controls-gallery</code> (0,4)、<code>main-menu</code> (0,0)，对齐后灰度均值 5.73→4.52 / 6.79→5.50。跌幅小说明不是纯平移，更像缩放或留白差——下一步该核对 shot 的 render target 尺寸与 DPI，而不是继续调位移搜索半径。</li><li>纹理压缩策略：现在 uncompressed BGRA8 + <code>TC_EditorIcon</code>，包体偏大；是否换编辑器内重压或 DDC 路径。</li></ul>
+<p><strong>已知未做</strong></p>
+<ul><li>字体子集化（现在整字体导入；换成 Noto Sans SC 这类 CJK 会有 10MB+ 资产）；OFL 许可文本尚未随仓库。</li><li><strong>5.0–5.6（G2）与 5.9 未适配</strong>：G2 仍在 Compat 里 <code>#error</code>；4.27（G1）已适配并验收。</li><li>消费侧未接：<code>puerts-web</code> 还没改成 submodule 消费该插件，两仓文档未去重。</li><li>软著材料（源码清单 + 50 行/页 PDF 生成脚本）未开始（用户已明确让位给功能开发）。</li></ul>
+<hr>
+<h2>7. 引擎 API 事实与&quot;勿重试&quot;清单</h2>
+<p><strong>已核实可复用</strong></p>
+<ul><li>4.27 也有 <code>Misc/EngineVersionComparison.h</code>（<code>UE_VERSION_OLDER_THAN</code> 可用），所以 G1 分支不需要自造版本宏。</li><li>4.27/5.x 同形可直接用：<code>UCanvasPanelSlot::SetLayout</code>、<code>WidgetTree::ConstructWidget</code>、<code>FWidgetRenderer</code>（ctor / <code>SetIsPrepassNeeded</code> / <code>DrawWidget(SlateWidget, Size)</code>）、<code>SConstraintCanvas</code>、<code>UUserWidget::SetDesiredSizeInViewport</code>、<code>IImageWrapper::GetRaw(..., TArray64&lt;uint8&gt;&amp;)</code>、<code>UTexture::Source.Init(TSF_BGRA8)</code>、<code>FinishCachePlatformData</code>、<code>TC_EditorIcon</code>、<code>UFontFace::InitializeFromBulkData/CacheSubFaces</code>、<code>FTypefaceEntry/FFontData</code>、<code>MarkBlueprintAsStructurallyModified</code>、<code>AssetRegistryModule::AssetCreated</code>、<code>EditorScriptingUtilities</code>（4.27 是引擎内置插件 <code>Engine/Plugins/Editor/...</code>）。</li><li><code>UTexture2D::GetSizeX()</code> 读 <code>PrivatePlatformData-&gt;SizeX</code>（<code>Texture2D.cpp:349</code>），加载早期可能是占位 32，与 <code>GetPlatformData()-&gt;SizeX</code> 不一致。</li><li><code>FTexturePlatformData</code> 5.7 无 <code>NumSlices</code> 字段，用 <code>SetNumSlices()</code>。</li><li><code>UTextureFactory</code> 没有 <code>MaxTextureSize</code>（<code>UTexture::MaxTextureSize</code> 默认 0 = 无限）。</li><li><code>FSlateBrush::SetResourceObject()</code> 是唯一刷新 <code>ImageType</code> 的接口；<code>ImageType</code> 虽是 UPROPERTY，但直接赋值不一定被 Slate 认。</li><li><code>FSlateFontInfo::FontObject</code> 是 <code>TObjectPtr&lt;const UObject&gt;</code>，构造用 <code>FSlateFontInfo(const UObject*, float, FName)</code>，需要 <code>#include &quot;Engine/Font.h&quot;</code>。</li><li><code>UFont::FontCacheType = Runtime</code> 才适合 CJK；<code>FTypefaceEntry(&quot;Regular&quot;)</code> 后挂 <code>FFontData(Face)</code>。</li><li><code>FWidgetRenderer(false)</code> 的目标是线性，<code>ReadPixels</code> 拿字节后需 <code>ConvertFLinearColorsToFColorSRGB</code> 编码；<code>ReadLinearColorPixels</code> 会多解码一次，别用。</li><li><code>PNGCompressImageArray</code> 要 <code>TArray&lt;uint8, FDefaultAllocator64&gt;</code> + <code>TArrayView&lt;const FColor&gt;</code>。</li></ul>
+<p><strong>4.27 特有（都已经在 Compat 里分支掉了，业务文件不要碰）</strong></p>
+<ul><li><code>UImage::GetBrush()</code> / <code>UTextBlock::GetFont()</code> 不存在：4.27 是公有 UPROPERTY <code>Brush</code> / <code>Font</code>（<code>Image.h</code> / <code>TextBlock.h</code>）。</li><li><code>UTexture::GetPlatformData()</code> 不存在：4.27 是公有成员 <code>UTexture2D::PlatformData</code>（<code>Texture2D.h:83</code>）。</li><li><code>ConvertFLinearColorsToFColorSRGB</code> 不存在（5.x 色彩管理）：Compat 用 256 项 sRGB 转移表自己编码，输入本来就只有 8 bit。</li><li><code>FImageUtils::PNGCompressImageArray</code> 不存在：4.27 只有 <code>FImageUtils::CompressImageArray(int32,int32,const TArray&lt;FColor&gt;&amp;,TArray&lt;uint8&gt;&amp;)</code>，内部会做 BGRA→RGBA。</li><li><code>FAssetCompilingManager</code>（5.x 的异步资产编译管理器）在 4.27 不存在；<code>UTexture::BlockOnAnyAsyncBuild()</code> 也不存在（4.27 <code>UpdateResource</code> 是阻塞的）。</li><li><code>FText::AsLocalizable_Advanced</code> 不存在：用 <code>FText::ChangeKey(Namespace, Key, FromString(Source))</code>，产出等价（<code>Text.cpp</code> 里就是 <code>FText(Source, Namespace, Key, 0)</code>）。</li><li><code>UPackage::SavePackage</code> 只有 9 参数旧签名（<code>FSavePackageArgs</code> 是 5.0 起）。</li><li><code>TargetRules.IncludeOrderVersion</code> / <code>EngineIncludeOrderVersion</code> 不存在 → <code>Host*.Target.cs</code> 里已删（Host 无自有 C++，无影响）。</li><li>编辑器可执行文件叫 <code>UE4Editor-Cmd.exe</code>（CLI 的 <code>editorExe()</code> 已同时认 <code>UnrealEditor-Cmd</code> 与 <code>UE4Editor-Cmd</code>）。</li><li>4.27 生成的 <code>.uasset</code> 与 5.x 互不兼容：换版本必须全量重烘（<code>Host/Content</code> 不进库，代价只是重跑）。</li></ul>
+<p><strong>试过、做不通、别再试</strong></p>
+<ul><li><code>UpdateResourceWithParams(ForceRebuild|Synchronous)</code>（含 <code>PreEditChange/PostEditChange</code> 包裹）：commandlet 下平台数据始终 0。</li><li>手工塞 <code>FTexturePlatformData</code>：<code>GetSizeX()</code> 仍读占位尺寸，图完全不画。</li><li><code>FinishCachePlatformData()</code> 手工调用：文档禁止，会留编译管理器崩溃风险。</li><li><code>-run=TSX2UMGShot</code>：shot 是 automation test，不是 commandlet，只能 <code>-ExecCmds=&quot;Automation RunTests TSX2UMG.Shot;Quit&quot;</code>。</li><li><code>UWidgetBlueprint::OnVariableAdded()</code>：一调就 ensure，<code>-unattended</code> 下致命。</li><li><code>UFontFileImportFactory</code>：取 <code>GEditor</code> 子系统，commandlet 崩。</li><li>大写标签（<code>&lt;Text&gt;</code>）绕过白名单。</li><li><code>Host.uproject</code> 若不禁 <code>NNEDenoiser</code>，启动即崩。</li></ul>
+<hr>
+<h2>8. 索引</h2>
+<ul><li>设计契约：<code>docs/web-to-umg-design.md</code>（IR schema、slot 规范、字体契约、三条截图通道、§10.4.1 实测记录）</li><li>竞品与差异：<code>docs/landscape.md</code>（结论：概念层无空白，<strong>没有项目用 TSX 当作者层</strong>）</li><li>提取与仓库重排：<code>docs/extraction-plan.md</code>、<code>docs/PROVENANCE.md</code></li><li>参考实现（只读，不依赖）：<code>C:\Program Files\Epic Games\UE_5.0\Engine\Plugins\Marketplace\PSD2UMG\Source\PSD2UMG\Private\PSD2UMGCacheFactory.cpp</code></li></ul>
+<hr>
+<h2>9. 接手后第一步建议</h2>
+<p>§6 里&quot;偏移 / 宽度 / 按钮 tint / 字体度量 / grid 尺寸 / scroll 裁切&quot;六条已全部关闭，不必再复现。下一步优先级：① 把 <code>verify</code> 的比对量化（<code>metrics.json</code>：bbox 偏差 / SSIM / ΔE），当前只有人看叠图；② 决定 checkbox/slider 是否也走 flat brush 自绘（现在唯一还看得出外观差的一档）；③ 再往上才是 <code>list/tile/tree</code>（需要 entry widget + 运行时数据源，纯烘焙给不出）。</p>
+<hr>
+<h2>10. 归档动作</h2>
+<ul><li>仓库已推送到 GitHub（public）：<code>main</code> 分支 + tag <code>v0.2.0</code> / <code>v0.3.0</code>。<code>origin</code> 已设好，直接 <code>git push</code> 即可。</li><li>公开发生在本文件提交之后，与软著登记不冲突：软著是形式审查，不要求&quot;申请日前未公开&quot;，登记保护的是代码表达（源代码 50 行/页 + 文档），公开只影响专利新颖性——专利路线早已放弃。</li><li>CI（<code>.github/workflows/ci.yml</code>）在每次 push 跑三件事：<code>tsc</code> 零错误、<code>bun test</code> 全绿、<strong>IR 与 <code>tools/tsx2umg/test/fixtures/main-menu.ir.json</code> 逐字节相同</strong>（这条是真正锁 schema 的，旧的 <code>git diff</code> 写法比对的是 gitignore 掉的 <code>build/</code>，永远不会失败）。插件源码另有一步&quot;只有 <code>TSX2UMGCompat.cpp</code> 允许出现 <code>UE_VERSION_</code> 宏&quot;的守卫。</li><li><code>build/</code> 下产物不入库；需要复盘时按 §4 命令重跑，<code>verify</code> 一次复现两张图。</li><li>本地无备份需求时可 <code>git bundle create tsx2umg-&lt;date&gt;.bundle --all</code> 生成单文件快照；如果后续要私有化，<code>gh repo edit --visibility private</code> 即可。</li></ul>
+</div>
+</body>
+</html>

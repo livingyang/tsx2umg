@@ -5,10 +5,11 @@
  *   tsx2umg check   <page.umg.tsx>                     type check + IR validation
  *   tsx2umg ir      <page.umg.tsx> [--out f.json]      emit umg-ir/1
  *   tsx2umg preview <page.umg.tsx> [--out f.html] [--open] [--serve]
- *   tsx2umg bake    <page.umg.tsx> [--assets m.json] [--out /Game/...] [--report f.json] [--force]
+ *   tsx2umg bake    <page.umg.tsx> [--assets m.json] [--out /Game/...] [--report f.json] [--force] [--component]
  *   tsx2umg shot    <asset path> [--out f.png] [--size 1920x1080]
  *   tsx2umg shot-web <page.umg.tsx> [--assets m.json] [--out f.png] [--size WxH]
- *   tsx2umg verify  <page.umg.tsx>                     ir -> bake -> shot, one pass
+ *   tsx2umg verify  <page.umg.tsx>                     ir -> preview -> bake -> both shots, one pass
+ *   tsx2umg accept  [<page.umg.tsx> ...]               verify pages, publish the site, assert the deltas
  *   tsx2umg site                                       build/shots -> docs/ (GitHub Pages)
  *
  * Exit codes follow the bake report contract (docs §7.5): 0 ok, 2 author-fixable, 3 execution
@@ -24,9 +25,10 @@ import { toIr, type UmgIr } from './page.ts';
 import { checkIr } from './check.ts';
 import { COMPONENT_ASSET_ROOT, loadComponentDir, planComponents, type ComponentPlan } from './components.ts';
 import { renderHtml, type AssetMap } from './preview.ts';
-import { bake, readReport, shot, REPO_ROOT } from './unreal.ts';
+import { bake, engineTag, readReport, shot, shotDir, REPO_ROOT } from './unreal.ts';
 import { shotWeb } from './shot-web.ts';
 import { buildSite, SITE_DIR } from './site.ts';
+import { checkSiteArtifacts, evaluateBaseline, baselineFrom, readBaseline, writeBaseline } from './accept.ts';
 import type { WidgetNode } from './jsx-runtime.ts';
 
 interface Options {
@@ -62,6 +64,16 @@ function stringFlag(options: Options, name: string): string | undefined {
 
 function resolveOut(value: string | undefined, fallback: string): string {
 	return path.resolve(REPO_ROOT, value ?? fallback);
+}
+
+/** Screenshot path for the engine in play; keeps 4.27 and 5.x images from overwriting each other. */
+function resolveShot(value: string | undefined, name: string): string {
+	return resolveOut(value, path.join(shotDir(), name));
+}
+
+/** `--component` bakes into (and shots from) the component asset root instead of the page one. */
+function assetRoot(options: Options): string {
+	return stringFlag(options, 'asset-root') ?? (options.flags.component === true ? COMPONENT_ASSET_ROOT : '/Game/Generated/UI');
 }
 
 function slug(name: string): string {
@@ -250,10 +262,10 @@ async function cmdBake(options: Options): Promise<number> {
 	await writeJson(irPath, ir);
 	const reportPath = resolveOut(stringFlag(options, 'report'), `build/bake-report.json`);
 
-	console.log(`baking ${ir.name} -> ${stringFlag(options, 'out') ?? '/Game/Generated/UI'}`);
+	console.log(`baking ${ir.name} -> ${assetRoot(options)}`);
 	const result = await bake({
 		irPath,
-		outRoot: stringFlag(options, 'out'),
+		outRoot: assetRoot(options),
 		assetsPath: assets.path,
 		reportPath,
 		force: options.flags.force === true,
@@ -282,12 +294,12 @@ async function cmdShot(options: Options): Promise<number> {
 		return 3;
 	}
 	const name = assetPath.split('/').pop() ?? 'shot';
-	const out = resolveOut(stringFlag(options, 'out'), `build/shots/${slug(name)}.png`);
+	const out = resolveShot(stringFlag(options, 'out'), `${slug(name)}.png`);
 	const result = await shot({
 		assetPath,
 		outPng: out,
 		size: stringFlag(options, 'size'),
-		verbosePath: stringFlag(options, 'verbose') ? resolveOut(stringFlag(options, 'verbose'), 'build/shots/layout.txt') : undefined,
+		verbosePath: stringFlag(options, 'verbose') ? resolveOut(stringFlag(options, 'verbose'), path.join(shotDir(), 'layout.txt')) : undefined,
 		logPath: resolveOut(stringFlag(options, 'log'), 'build/shot.log'),
 	});
 	if (result.code !== 0) {
@@ -310,12 +322,13 @@ async function cmdShotWeb(options: Options): Promise<number> {
 		return 2;
 	}
 	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
-	const html = renderHtml(ir, assets.map, components);
+	// No HUD in the captured render: it would show up as a band of difference against the UMG shot.
+	const html = renderHtml(ir, assets.map, components, { hud: false });
 	const htmlPath = resolveOut(stringFlag(options, 'html'), `build/preview/${slug(ir.name)}.html`);
 	await mkdir(path.dirname(htmlPath), { recursive: true });
 	await writeFile(htmlPath, html, 'utf8');
 
-	const out = resolveOut(stringFlag(options, 'out'), `build/shots/web_${slug(ir.name)}.png`);
+	const out = resolveShot(stringFlag(options, 'out'), `web_${slug(ir.name)}.png`);
 	const png = await shotWeb({
 		htmlPath,
 		out,
@@ -342,11 +355,11 @@ async function cmdVerify(options: Options): Promise<number> {
 
 	const { ir } = await prepareIr(source);
 	const shotCode = await cmdShot({
-		positional: [`${stringFlag(options, 'asset-root') ?? '/Game/Generated/UI'}/WBP_${ir.name}`],
+		positional: [`${assetRoot(options)}/WBP_${ir.name}`],
 		flags: {
 			...options.flags,
 			size: stringFlag(options, 'size') ?? `${ir.design[0]}x${ir.design[1]}`,
-			out: `build/shots/umg_${slug(ir.name)}.png`,
+			out: resolveShot(undefined, `umg_${slug(ir.name)}.png`),
 		},
 	});
 	return shotCode;
@@ -357,13 +370,102 @@ async function cmdVerify(options: Options): Promise<number> {
  * the two PNGs per page (copied into `docs/previews/<slug>/`), a `previews.json` manifest and the
  * self-contained viewer `docs/index.html`. No JS build step, no CDN.
  */
-async function cmdSite(options: Options): Promise<number> {
-	const shotsDir = resolveOut(stringFlag(options, 'shots'), 'build/shots');
-	const pages = await buildSite(REPO_ROOT, shotsDir);
-	for (const page of pages) {
-		console.log(`  ${page.slug.padEnd(22)} ${page.title}${page.component ? ' (component)' : ''}`);
+/**
+ * Publishes the comparison site. `docs/` is the Pages root, so this only writes plain files:
+ * the two PNGs per page (copied into `docs/previews/<engine>/<slug>/`), a `previews.json` manifest,
+ * the self-contained viewer `docs/index.html` and `docs/pages/*.html` for the repo's own docs.
+ */
+async function cmdSite(options: Options): Promise<number> {	const shotsDir = resolveOut(stringFlag(options, 'shots'), 'build/shots');
+	const site = await buildSite(REPO_ROOT, shotsDir);
+	for (const page of site.pages) {
+		const gap = page.metric ? `  t=8: ${page.metric.mean.toFixed(2)}/255, >8 ${page.metric.over.toFixed(2)}%` : '';
+		console.log(`  ${page.engine.padEnd(5)} ${page.slug.padEnd(20)} ${page.title}${page.component ? ' (component)' : ''}${gap}`);
 	}
-	console.log(`${pages.length} page(s) -> ${path.relative(REPO_ROOT, path.join(REPO_ROOT, SITE_DIR, 'index.html'))}`);
+	for (const doc of site.docs) console.log(`  doc  ${doc.href}`);
+	console.log(
+		`${site.pages.length} page(s) on ${site.engines.length} engine(s) -> ${path.relative(REPO_ROOT, path.join(REPO_ROOT, SITE_DIR, 'index.html'))}`,
+	);
+	return 0;
+}
+
+/** The acceptance set: what `accept` re-renders and what the baseline is recorded for. */
+const ACCEPT_PAGES: Array<{ file: string; component?: boolean }> = [
+	{ file: 'examples/controls-gallery.umg.tsx' },
+	{ file: 'examples/component-host.umg.tsx' },
+	{ file: 'examples/main-menu.umg.tsx' },
+	{ file: 'examples/components/stat-card.umg.tsx', component: true },
+	{ file: 'examples/components/stat-pair.umg.tsx', component: true },
+];
+
+const ACCEPT_BASELINE = 'tools/tsx2umg/accept-baseline.json';
+
+/**
+ * `accept` — the gate. Re-renders the acceptance pages on both channels, rebuilds the site from the
+ * fresh screenshots, then asserts the measured difference against `accept-baseline.json`.
+ *
+ *   --ci        no engine needed: only prove the committed docs/ site is self-consistent
+ *   --no-verify reuse the screenshots already on disk (fast loop while adjusting layout)
+ *   --update    re-record the baseline from this run
+ *   --page x    narrow to one acceptance page (substring match on the example path)
+ */
+async function cmdAccept(options: Options): Promise<number> {
+	if (options.flags.ci === true) {
+		const check = await checkSiteArtifacts(REPO_ROOT);
+		for (const problem of check.problems) console.error(`fail  ${problem}`);
+		console.log(
+			check.ok
+				? `site: ok  ${(check.bytes / 1024).toFixed(0)} KB committed`
+				: `site: ${check.problems.length} problem(s)`,
+		);
+		return check.ok ? 0 : 2;
+	}
+
+	const wanted = stringFlag(options, 'page');
+	const pages = wanted ? ACCEPT_PAGES.filter((page) => page.file.includes(wanted)) : ACCEPT_PAGES;
+	if (!pages.length) {
+		console.error(`no acceptance page matches "${wanted}"`);
+		return 3;
+	}
+
+	if (options.flags['no-verify'] !== true) {
+		for (const page of pages) {
+			console.log(`\n== verify ${page.file}${page.component ? ' (component)' : ''}`);
+			const code = await cmdVerify({
+				positional: [page.file],
+				flags: {
+					assets: stringFlag(options, 'assets') ?? 'build/assets.json',
+					...(page.component ? { component: true } : {}),
+				},
+			});
+			if (code !== 0) {
+				console.error(`accept: verify failed for ${page.file} (exit ${code})`);
+				return code;
+			}
+		}
+	}
+
+	const site = await buildSite(REPO_ROOT, resolveOut(stringFlag(options, 'shots'), 'build/shots'));
+	const baselinePath = path.resolve(REPO_ROOT, ACCEPT_BASELINE);
+	const baseline = await readBaseline(baselinePath);
+
+	if (options.flags.update === true) {
+		await writeBaseline(baselinePath, baselineFrom(site));
+		console.log(`\nbaseline re-recorded: ${ACCEPT_BASELINE} (${Object.keys(baselineFrom(site).pages).length} pages)`);
+	}
+
+	const result = evaluateBaseline(site, options.flags.update === true ? baselineFrom(site) : baseline);
+	console.log('\npage                         baseline        measured        status');
+	for (const row of result.rows) {
+		const base = row.baseline ? `${row.baseline.mean.toFixed(2)} / ${row.baseline.over.toFixed(2)}%` : '—';
+		const measured = `${row.measured.mean.toFixed(2)} / ${row.measured.over.toFixed(2)}%`;
+		console.log(`${row.key.padEnd(28)} ${base.padEnd(15)} ${measured.padEnd(15)} ${row.status}`);
+		for (const reason of row.reasons) console.log(`    ${reason}`);
+	}
+	if (!result.ok) {
+		console.error('\naccept: FAILED — layout regressed beyond the recorded tolerance');
+		return 2;
+	}
+	console.log('\naccept: ok');
 	return 0;
 }
 
@@ -389,8 +491,10 @@ async function main(): Promise<number> {
 			return cmdVerify(options);
 		case 'site':
 			return cmdSite(options);
+		case 'accept':
+			return cmdAccept(options);
 		default:
-			console.error('usage: tsx2umg <check|ir|preview|bake|shot|shot-web|verify|site> <args>');
+			console.error('usage: tsx2umg <check|ir|preview|bake|shot|shot-web|verify|site|accept> <args>');
 			return 3;
 	}
 }

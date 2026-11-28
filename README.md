@@ -69,9 +69,12 @@ export UE_ROOT="C:/Program Files/Epic Games/UE_4.27"    # optional, auto-detecte
 export TSX2UMG_ENGINE=4.27                              # optional pin; discovery otherwise prefers the newest install
 export TSX2UMG_PROJECT="C:/path/to/Host/Host.uproject"  # optional, nearest .uproject upward otherwise
 bun run bake --assets build/assets.json --report build/bake-report.json
-bun run shot /Game/Generated/UI/WBP_MainMenu --out build/shots/umg_main-menu.png
+bun run shot /Game/Generated/UI/WBP_MainMenu --out build/shots/4.27/umg_main-menu.png
 bun src/cli.ts verify examples/main-menu.umg.tsx --assets build/assets.json   # check → ir → preview → bake → 两张图
+bun src/cli.ts verify examples/components/stat-card.umg.tsx --component        # 组件页：/Game/Generated/UI/Components
 bun run site                       # build/shots → docs/ = the Pages site (Web vs UMG comparison)
+bun run accept                     # 五页重出 + 重建站点 + 对比基线门禁（exit 2 = 布局回归）
+bun run site:check                 # 只查已提交的 docs/（无引擎，CI 用）
 ```
 
 Exit codes follow the report contract: `0` ok, `2` author-fixable, `3` execution failure.
@@ -79,10 +82,30 @@ Exit codes follow the report contract: `0` ok, `2` author-fixable, `3` execution
 ## Comparing Web and UMG
 
 `docs/` is the GitHub Pages root. `bun run site` copies every `{web,umg}_<slug>.png` pair from
-`build/shots/` into `docs/previews/` and writes a self-contained `docs/index.html`: **side by side**,
-**slider** (drag the divider) and **diff** (per-pixel subtraction, amplified ×4, with the mean |Δ|
-and the share of pixels above 8 computed live in the browser). No framework, no CDN, no build step —
-what is committed is exactly what Pages serves. Deep links: `?page=<slug>&mode=side|slider|diff&split=<0-100>`.
+`build/shots/<engine>/` into `docs/previews/<engine>/<slug>/` and writes a self-contained
+`docs/index.html`: **side by side**, **slider** (drag the divider) and **diff** (per-pixel subtraction,
+amplified ×6). The engine selector follows the directories on disk (`4.27`, `5.7`, …), so the same
+page can be compared across engines without any build-time switch.
+
+The diff view is a diagnostic, not just a picture: a threshold box (0–64, default 8) redraws with only
+the pixels above it, two profile canvases show how many pixels per column/row miss the threshold
+(a peak is the row where a widget is off), and a best-shift search reports the translation that
+minimises the difference — a large drop means the whole page is offset, a small one means the
+difference is local. Every page also carries its known gaps, and the baseline numbers from build time
+are shown next to the live measurement.
+
+`bun run accept` is the gate: it re-renders the five acceptance pages on both channels, rebuilds the
+site from those screenshots, and asserts each page against `tools/tsx2umg/accept-baseline.json`
+(`mean` and `>threshold` share, plus a small cross-machine tolerance). Any structural change — a
+widget that moved, a rescaled font, a changed brush — pushes past the tolerance and the command
+exits `2`. `--no-verify` reuses the screenshots already on disk; `--update` re-records the baseline;
+`--ci` checks only the committed site (manifest ↔ files ↔ viewer, no external script/CSS,
+`.nojekyll`, baseline coverage, size budget) and runs in CI.
+
+No framework, no CDN, no build step — what is committed is exactly what Pages serves. Opening
+`docs/index.html` straight from disk works for side-by-side and slider; the diff view needs
+`http(s)` because a `file://` image taints the canvas (the viewer says so instead of failing silently).
+Deep links: `?engine=<ver>&page=<slug>&mode=side|slider|diff&split=<0-100>&t=<threshold>`.
 
 ## Design guarantees
 
@@ -93,13 +116,15 @@ what is committed is exactly what Pages serves. Deep links: `?page=<slug>&mode=s
 
 ## Status
 
-Working today: TSX → IR → WBP bake, texture/font import (CJK renders correctly), channel-B screenshot via `FWidgetRenderer`, and **dual-render acceptance** — `shot-web` (headless Edge) and `shot` (UMG) both driven by `bun src/cli.ts verify`, with colour matched to within 2/255. The whole chain is verified end-to-end on **4.27.2**; `Host/Host.uproject` is pinned to `4.27`, and the per-generation differences live in `TSX2UMGCompat.cpp` only (the G3/5.7 path is kept in the same file but is no longer the host's target).
+Working today: TSX → IR → WBP bake, texture/font import (CJK renders correctly), channel-B screenshot via `FWidgetRenderer`, and **dual-render acceptance** — `shot-web` (headless Edge) and `shot` (UMG) both driven by `bun src/cli.ts verify`, with colour matched to within 2/255. The whole chain is verified end-to-end on **4.27.2** and **5.7**; `Host/Host.uproject` is pinned to `4.27`, `Host57/Host57.uproject` to `5.7`, and each keeps its own `Content/Generated` so a newer bake can never overwrite the older assets. Both binaries coexist (`UE4Editor-TSX2UMG.dll`, `UnrealEditor-TSX2UMG.dll`); the per-generation differences live in `TSX2UMGCompat.cpp` only.
 
 **Twenty-two widget types** are whitelisted and bake end-to-end: `canvas vbox hbox overlay grid uniformgrid wrap scroll switcher sizebox scalebox border button checkbox slider spinbox progress image text richtext spacer`, plus `<wbp ref="Card" />` for sub-widget instances. `examples/controls-gallery.umg.tsx` instantiates every plain tag in a single page and `examples/component-host.umg.tsx` places sub-widgets four different ways; `bun src/cli.ts verify <page>` produces the two comparison screenshots for either.
 
 Known gaps: `CheckBox`/`Slider` keep the engine's default Slate skin (behaviour matches, look does not); `<richtext>` needs an explicit `font` (no Slate fallback face, and no inline markup without a style row set); sub-widget instances cannot take blueprint-variable props yet; `list/tile/tree/combo/retainer/blur` are still out of the whitelist (the first three need an entry widget and a runtime item source, which offline baking cannot provide); `Overlay` layers intentionally overlap; compression strategy for imported textures; `-Force` fingerprint check; channel for 4.27 / 5.0–5.6 / 5.9.
 
-Layout parity used to be "close but not equal"; the 2026-11-28 pass closed the long-standing deltas (canvas offset semantics — `UCanvasPanelSlot` stores width/height, not right/bottom edges; vbox child width; button tint — `SetBackgroundColor` is a multiplier over a gradient brush; font metrics — `FSlateFontInfo::Size` is points, not pixels) and made progress bars and buttons draw from flat brushes so 4.27 and 5.x bake the same look. Remaining per-pixel distance is text antialiasing plus the two engine-skin widgets (`CheckBox`, `Slider`). The `main-menu` page measures 1.53/255 mean channel difference with 1.4% of pixels off.
+Layout parity used to be "close but not equal"; the 2026-11-28 pass closed the long-standing deltas (canvas offset semantics — `UCanvasPanelSlot` stores width/height, not right/bottom edges; vbox child width; button tint — `SetBackgroundColor` is a multiplier over a gradient brush; font metrics — `FSlateFontInfo::Size` is points, not pixels) and made progress bars and buttons draw from flat brushes so 4.27 and 5.x bake the same look. Remaining per-pixel distance is text antialiasing plus the two engine-skin widgets (`CheckBox`, `Slider`).
+
+Measured at full resolution, threshold 8, five pages × two engines: `main-menu` 1.48/255 (1.31% of pixels off), `component-host` 6.66 (5.19%), `controls-gallery` 6.74 (6.98%), and the two component pages `stat-card` 9.90 (8.56%) / `stat-pair` 9.73 (8.41%). The 4.27 and 5.7 numbers differ only in the second decimal — the residual gap is web-vs-UMG text/shape rendering, not engine-vs-engine drift. The best-shift search finds (0,0) for `main-menu` but (8,4) for `component-host` and (0,4) for `controls-gallery`, and aligning that offset only removes ~20% of the difference: it is scaling/inset, not pure translation, and is still open.
 
 Pick up from [docs/HANDOFF.md](docs/HANDOFF.md) — it lists exact commands, engine API facts, and the "do not retry" list.
 

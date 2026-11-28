@@ -62,13 +62,18 @@ cd C:\Developer\github\tsx2umg\tools\tsx2umg
 bun src/cli.ts check   examples/main-menu.umg.tsx
 bun src/cli.ts preview examples/main-menu.umg.tsx --assets build/assets.json
 bun src/cli.ts bake    examples/main-menu.umg.tsx --assets build/assets.json --force
-bun src/cli.ts shot    /Game/Generated/UI/WBP_MainMenu --out build/shots/umg_main-menu.png --size 1920x1080
+bun src/cli.ts shot    /Game/Generated/UI/WBP_MainMenu --out build/shots/4.27/umg_main-menu.png --size 1920x1080
 bun src/cli.ts shot-web examples/main-menu.umg.tsx --assets build/assets.json
 bun src/cli.ts verify  examples/main-menu.umg.tsx --assets build/assets.json   # 一次出两张图
-bun src/cli.ts site                                                           # build/shots → docs/（Pages 站点）
+bun src/cli.ts verify  examples/components/stat-card.umg.tsx --component       # 组件页 → /Game/Generated/UI/Components
+bun src/cli.ts site                                                           # build/shots/<引擎>/ → docs/（Pages 站点）
+bun src/cli.ts accept                                                         # 五页重出 + 站点重建 + 基线门禁
+bun src/cli.ts accept --ci                                                    # 只查已提交 docs/（无引擎，CI 用）
 
-bun test; bun x tsc --noEmit
+bun test; bunx tsc --noEmit
 ```
+
+截图目录按引擎分：`unreal.ts` 的 `engineTag()`（`TSX2UMG_ENGINE` 优先，否则引擎安装目录名去 `UE_` 前缀）决定 `build/shots/<tag>/`。切引擎只要改 `UE_ROOT`/`TSX2UMG_ENGINE`/`TSX2UMG_PROJECT` 三个变量；5.7 用 `Host57/Host57.uproject`（`Host57/Plugins` 是指向仓库 `Plugins/` 的 junction），它有自己的 `Content/Generated`，不会覆盖 4.27 的 uasset。
 
 `UE_ROOT` 必须指到具体版本（4.27 / 5.5 / 5.7 都在本机），`TSX2UMG_ENGINE` 只是双保险：不含它时 `findEngine()` 按版本号倒序取第一个，会挑中 5.7。
 
@@ -79,6 +84,13 @@ bun test; bun x tsc --noEmit
 ```powershell
 & "C:\Program Files\Epic Games\UE_4.27\Engine\Build\BatchFiles\Build.bat" HostEditor Win64 Development `
   -Project="C:\Developer\github\tsx2umg\Host\Host.uproject" -WaitMutex
+```
+
+5.7 编译（首次约 70s，产出 `UnrealEditor-TSX2UMG.dll`，与 4.27 的 `UE4Editor-TSX2UMG.dll` 并存）：
+
+```powershell
+& "C:\Program Files\Epic Games\UE_5.7\Engine\Build\BatchFiles\Build.bat" Host57Editor Win64 Development `
+  -Project="C:\Developer\github\tsx2umg\Host57\Host57.uproject" -WaitMutex
 ```
 
 日志：`build/bake.log`、`build/shot.log`；引擎日志 `Host/Saved/Logs/Host.log`（带 `-log` 时 stdout 几乎为空，必须读这个文件）。
@@ -99,9 +111,15 @@ bun test; bun x tsc --noEmit
 
 10. **子 WBP 全链路 + 布局语义修正**（2026-11-28，4.27）：`<wbp ref="Card" />` 端到端跑通——`src/components.ts` 的 `planComponents`（DFS 后序、环检测、缺失 `E_IR_REF`）→ `cmdBake` 先烘组件（`/Game/Generated/UI/Components/WBP_<Name>`）再烘页面 → C++ `ResolveComponentClass`（必须 `_C` 类路径）→ 预览按实例 rect 内联子树。验收页 `examples/component-host.umg.tsx` 四种放置（canvas 槽 / 组件里套组件 / vbox+SizeBox / 两个并排）5 个实例 rect 全部精确：`Host_StatCard 560×260`、`Host_StatPair 1140×260`（内含 `PairLeft/Right 560×260`）、`Size_HostCard 520×240`、`Host_A/B 480×220`。同步修掉三个长期偏差：canvas offsets 换算（§4.4）、字体 point/px 4/3（§4.5）、progress bar 皮肤统一（§4.5）。`bun test 22 pass`，两页 `verify` 退出码 0。
 
-11. **`docs/` 即 Pages 站点：Web vs UMG 对比 viewer**（2026-11-28）：新增 `src/site.ts` + `cli.ts` 的 `site` 子命令。它把 `build/shots/{web,umg}_<slug>.png` 拷到 `docs/previews/<slug>/`，写 `docs/previews.json`（元数据取自 `build/<slug>.ir.json`：design / widget 数 / 是否组件页）与自包含的 `docs/index.html`。viewer 三种模式：**并排 / 滑块（clip-path，← → 微调）/ 差异（canvas 逐像素相减 ×4 放大）**，另有 1:1 缩放与深链接 `?page=<slug>&mode=…&split=…`；差异模式在浏览器里实时算每通道平均 |Δ| 与 >8 像素占比（`main-menu` 1.51 / 1.35%、`component-host` 6.71 / 5.24%、`controls-gallery` 6.79 / 7.03%，全分辨率无采样）。发布侧走 Pages「Deploy from a branch」→ `main` / `docs`（无 workflow、无构建，写入空的 `docs/.nojekyll` 跳过 Jekyll），因此仓库里没有 `pages.yml`：分支部署与 Actions 部署二选一。只发布成对存在的截图，旧页面目录会被清理。`test/site.test.ts` 6 用例（`bun test` 28 pass）。
+11. **`docs/` 即 Pages 站点：引擎感知的 Web vs UMG 对比 viewer**（2026-11-28 首版，同日扩成诊断版）：`src/site.ts` 的 `buildSite()` 扫 `build/shots/<引擎>/`（同时兼容旧的扁平布局，视为 4.27），把成对截图拷到 `docs/previews/<引擎>/<slug>/`，写 `docs/previews.json`（每页带 `engine/slug/title/design/widgets/component/metric/gaps`）与自包含的 `docs/index.html`。三种模式：**并排 / 滑块（clip-path，← → 微调）/ 差异**；引擎选择器直接来自磁盘上的目录，切引擎不重建。差异模式是诊断工具：阈值框（0–64，默认 8）决定多少差异留下，逐列/逐行剖面 canvas 给出"哪一行/哪一列没对齐"，`bestShift()` 搜 ±4 采样（480 宽下采样，与 `src/metrics.ts` 同常数）报整体最优位移。每页还带构建时基线数值（`src/png.ts` 零依赖解码 + `src/metrics.ts` 计算的均值/>阈占比）、已知差异列表、`docs/*.md` 渲染成的站内页（`src/md.ts`，导航 + 暗色排版，`pruneNested` 只清理过期产物、永不删 `docs/*.md`），以及深链接 `?engine=&page=&mode=&split=&t=`。
 
-当前最佳产物：`build/shots/{web,umg}_component-host.png`（子 WBP 四放置）与 `build/shots/{web,umg}_controls-gallery.png`（21 标签一页比对），以及叠图 `build/shots/compare_*.png`。站点入口 `docs/index.html`。
+12. **5.7 进来成为第二个引擎维度**（2026-11-28）：新建 `Host57/`（`EngineAssociation 5.7`，`Source/Host57{,Editor}.Target.cs`，`Plugins` junction 到仓库 `Plugins/`），5.7 编译一次通过（只余 `C4996` deprecated 警告：`UFont::CompositeFont`、`UScaleBoxSlot::SetPadding`、`UProgressBar::WidgetStyle` —— 都不是错误，但升到下个大版本前要换成 getter/setter）。五页在 5.7 上全部 `verify` 成功，站点因此有 10 个（页 × 引擎）组合；5.7 的数值与 4.27 只差在小数第二位（`controls-gallery` 6.72 vs 6.74），说明残差来自 web-vs-UMG 而不是引擎-vs-引擎。
+
+13. **阈值门禁 `accept` + CI 站点自检**（2026-11-28）：`src/accept.ts` 的 `evaluateBaseline()` 是纯函数（5 个单测覆盖 ok/fail/new/无图），`cli.ts` 的 `accept` 先逐页 `verify`（含 `--component` 两页），再 `buildSite`，最后按 `tools/tsx2umg/accept-baseline.json`（每页 `mean`/`over` + `tolerance: {mean 0.6, over 1.2}`，用来吸收跨机器渲染噪声）断言，超限 exit 2。`--update` 重录基线、`--no-verify` 复用磁盘截图、`--ci` 走 `checkSiteArtifacts()`：manifest↔文件↔viewer 一致、每页都有基线、`.nojekyll` 存在、无外链 script/CSS、`docs/` ≤8MB。`ci.yml` 的 author-side 作业加了 `bun run site:check`。
+
+   顺带去掉两个噪声源：`shot-web` 现在传 `{hud:false}` 渲染（预览页底部的 `page · 1920×1080 · N texts · layout preview only` 那一条在差异里就是一条无意义的带），web 五张重出后 `main-menu` 1.51→1.48、`component-host` 6.71→6.66、`controls-gallery` 6.79→6.74；`docs/index.html` 用 `file://` 打开时差异视图会因画布跨源污染失败，现在有明确提示（本地请起静态服务），并排/滑块不受影响。
+
+当前最佳产物：`build/shots/4.27/{web,umg}_{component-host,controls-gallery,stat-card,stat-pair}.png`（`build/shots/5.7/` 同一套），站点入口 `docs/index.html`。
 
 ---
 
@@ -125,7 +143,8 @@ bun test; bun x tsc --noEmit
 
 **待用户拍板**
 
-- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >8 像素占比），避免又一个会过期的数字文件。当前值：`main-menu` 1.51/255、1.35%；`component-host` 6.71、5.24%；`controls-gallery` 6.79、7.03%（残差集中在文字抗锯齿与 checkbox/slider/spinbox 引擎皮肤）。
+- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >阈像素占比），避免又一个会过期的数字文件。唯一的例外是 `tools/tsx2umg/accept-baseline.json`：它不是给人看的报告，是 `accept` 的断言输入。当前值（t=8，全分辨率，4.27）：`main-menu` 1.48/255、1.31%；`component-host` 6.66、5.19%；`controls-gallery` 6.74、6.98%；`stat-card` 9.90、8.56%；`stat-pair` 9.73、8.41%（残差集中在文字抗锯齿与 checkbox/slider/spinbox 引擎皮肤；两个组件页偏高，是组件页里文字占比大）。
+- **位移读数只降 ~20%**：`component-host` 最优位移 (8,4)、`controls-gallery` (0,4)、`main-menu` (0,0)，对齐后灰度均值 5.73→4.52 / 6.79→5.50。跌幅小说明不是纯平移，更像缩放或留白差——下一步该核对 shot 的 render target 尺寸与 DPI，而不是继续调位移搜索半径。
 - 纹理压缩策略：现在 uncompressed BGRA8 + `TC_EditorIcon`，包体偏大；是否换编辑器内重压或 DDC 路径。
 
 **已知未做**

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provenance · TSX2UMG</title>
+<style>
+	:root { color-scheme: dark; }
+	body { margin: 0; background: #0b0b0f; color: #e8e8ef; font: 15px/1.72 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+	.wrap { max-width: 80ch; margin: 0 auto; padding: 28px 20px 64px; }
+	nav { margin-bottom: 22px; font-size: 13px; }
+	nav a { color: #7aa7ff; text-decoration: none; }
+	h1 { font-size: 24px; line-height: 1.35; margin: 0 0 18px; }
+	h2 { font-size: 19px; margin: 34px 0 12px; border-top: 1px solid #23232c; padding-top: 22px; }
+	h3 { font-size: 16px; margin: 24px 0 10px; color: #cdd6ff; }
+	h4, h5, h6 { font-size: 14.5px; margin: 18px 0 8px; color: #cdd6ff; }
+	p { margin: 10px 0; }
+	code { background: #191922; border: 1px solid #26262f; border-radius: 5px; padding: 1px 5px; font-size: 12.5px; font-family: Consolas, "Cascadia Mono", monospace; }
+	pre { background: #14141b; border: 1px solid #23232c; border-radius: 10px; padding: 12px 14px; overflow: auto; }
+	pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.6; }
+	table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13px; display: block; overflow-x: auto; }
+	th, td { border: 1px solid #23232c; padding: 7px 10px; text-align: left; vertical-align: top; }
+	th { background: #191922; color: #cdd6ff; font-weight: 600; }
+	blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid #2b4a86; color: #b9b9c6; background: #12121a; }
+	ul, ol { margin: 10px 0; padding-left: 22px; }
+	li { margin: 4px 0; }
+	a { color: #7aa7ff; }
+	hr { border: 0; border-top: 1px solid #23232c; margin: 26px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><a href="../index.html">← 返回对比站点</a></nav>
+<h1>Provenance</h1>
+<p>This repository was extracted from <code>livingyang/puerts-web</code> with history preserved, then rearranged.</p>
+<ul><li>Source repository: <code>livingyang/puerts-web</code> (private at extraction time)</li><li>Source tag: <code>v0.2.0</code> (<code>&quot;TSX2UMG M0/M1 + author-side TSX workspace, ready for extraction&quot;</code>)</li><li>Extracted paths: <code>PuertsWebDemo/Plugins/TSX2UMG</code>, <code>tsx2umg/</code>, <code>docs/web-to-umg-design.md</code>, <code>docs/landscape.md</code>, <code>docs/tsx2umg-extraction-plan.md</code></li><li>Path rewrites: <code>PuertsWebDemo/Plugins/TSX2UMG</code> → <code>Plugins/TSX2UMG</code>; <code>tsx2umg/</code> → <code>tools/tsx2umg/</code></li><li>Extraction tool: <code>git-filter-repo</code></li><li>Date: 2026-11-28</li></ul>
+<p>What was <strong>not</strong> carried over, on purpose:</p>
+<table><thead><tr><th>Left behind</th><th>Why</th></tr></thead><tbody><tr><td><code>PuertsWebDemo</code> project itself (<code>Config/</code>, hand-made <code>Content/UMG</code>, Puerts plugins)</td><td>Host project; this repo ships <code>Host/Host.uproject</code> instead</td></tr><tr><td><code>Content/Generated/UI/**</code> <code>.uasset</code> files</td><td>Bake output; regenerated, never committed</td></tr><tr><td><code>art/*.ttf</code></td><td>Arial has no redistribution right; fixtures use the locally installed font via <code>TSX2UMG_FONT</code></td></tr><tr><td><code>build/umg/**</code> reports, logs, screenshots</td><td>Build artifacts</td></tr></tbody></table>
+<p>The extraction plan that drove this move is kept as <a href="docs/extraction-plan.md">docs/extraction-plan.md</a> — read it as a decision record, not as a to-do list.</p>
+</div>
+</body>
+</html>

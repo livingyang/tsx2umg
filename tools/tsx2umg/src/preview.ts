@@ -475,7 +475,22 @@ function assetCss(assets: AssetMap): string {
 	return [...faces, ...images].join('\n');
 }
 
-export function renderHtml(ir: UmgIr, assets: AssetMap = {}, components: Record<string, WidgetNode> = {}): string {
+export interface RenderOptions {
+	/**
+	 * The HUD strip (page name, size, text count). It is genuinely useful when a human opens the
+	 * preview, and pure noise in a screenshot that will be diffed against the UMG render, so
+	 * `shot-web` turns it off.
+	 */
+	hud?: boolean;
+}
+
+export function renderHtml(
+	ir: UmgIr,
+	assets: AssetMap = {},
+	components: Record<string, WidgetNode> = {},
+	options: RenderOptions = {},
+): string {
+	const showHud = options.hud !== false;
 	const ctx: RenderContext = { assets, components };
 	const [width, height] = ir.design;
 	const body = renderEntry({ widget: ir.root }, undefined, 0, ctx);
@@ -495,7 +510,7 @@ ${assetCss(assets)}
 </head>
 <body>
 <div id="stage">${body}</div>
-<div id="hud">${escapeHtml(ir.name)} · ${width}×${height} · ${ir.texts.length} localizable texts · layout preview only, bake for the real UMG</div>
+${showHud ? `<div id="hud">${escapeHtml(ir.name)} · ${width}×${height} · ${ir.texts.length} localizable texts · layout preview only, bake for the real UMG</div>` : ''}
 </body>
 </html>
 `;
