@@ -472,9 +472,12 @@ warnings 不阻断（但也进报告）：非 2 的幂纹理、超过 2048 的�
 
 ### 8.2 字体
 
-- `*.ttf` → `UFontFace` 资产，然后组合成 `UFont`（`FontCacheType = Runtime`），`FSlateFontInfo` 直接引用组合字体；
+- `*.ttf` → 两个资产：`UFontFace`（`<Name>_Face`，inline 数据）+ `UFont`（`<Name>`，`FontCacheType=Runtime`，`CompositeFont.DefaultTypeface` 里放一条名为 `Regular` 的 `FTypefaceEntry`）。`UTextBlock` 只引用 `UFont`；
+- **两端同一份文件**：manifest 里 `type: "font"` 的 `src` 同时是 web 预览的 `@font-face` 源和烘焙导入源，预览注册 `asset-<Name>` 字族，IR 的 `text.font` 指向同一个 slug。字形/字宽/行高因此天然一致；
+- 浏览器与 Slate 的 hinting、抗锯齿不同，**像素级不可能完全相同**，验收基准是"同字号下文本块外框尺寸与断行点一致"，不做截图 diff；
 - 中文字形不要预烘焙（几万字级别的离线缓存资产会很大），Slate 按需栅格化；
-- 需要固定字形集（如英文数字 HUD）时才用 Offline 模式 + 显式子集，这是唯一可控性能的场景。
+- 需要固定字形集（如英文数字 HUD）时才用 Offline 模式 + 显式子集，这是唯一可控性能的场景；
+- 许可：只用 SIL OFL 字体（如 Noto Sans SC / Inter），随包附 OFL 文本；体积吃紧时在作者侧做字符集子集化，并把子集输入哈希写进 manifest。
 
 ### 8.3 资源缺失 / 变更
 

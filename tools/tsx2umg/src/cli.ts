@@ -85,7 +85,9 @@ async function loadAssets(manifestPath: string | undefined, explicit = false): P
 	const baseDir = path.dirname(absolute);
 	const map: AssetMap = {};
 	for (const asset of json.assets ?? []) {
-		if (asset.type !== 'image') continue;
+		// Fonts take part too: the preview registers them as @font-face so a TextBlock previews
+		// with the very TTF the bake imports into Unreal.
+		if (asset.type !== 'image' && asset.type !== 'font') continue;
 		map[asset.name] = pathToFileURL(path.resolve(baseDir, asset.src)).href;
 	}
 	return { map, path: absolute };

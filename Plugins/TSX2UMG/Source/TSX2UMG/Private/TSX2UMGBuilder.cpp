@@ -24,6 +24,7 @@
 #include "Components/Spacer.h"
 #include "Components/PanelSlot.h"
 #include "Components/SlateWrapperTypes.h"
+#include "Engine/Font.h"
 
 #include "Engine/Texture2D.h"
 #include "Engine/FontFace.h"
@@ -74,14 +75,14 @@ namespace
 		return Texture;
 	}
 
-	UFontFace* ResolveFont(const FString& Name, const FString& NodePath, FString& OutError)
+	UFont* ResolveFont(const FString& Name, const FString& NodePath, FString& OutError)
 	{
 		const FString* Path = FindAssetPath(Name, NodePath, OutError);
 		if (!Path)
 		{
 			return nullptr;
 		}
-		UFontFace* Font = LoadObject<UFontFace>(nullptr, **Path);
+		UFont* Font = LoadObject<UFont>(nullptr, **Path);
 		if (!Font)
 		{
 			OutError = FString::Printf(TEXT("E_ASSET_MISSING: %s cannot load font '%s' at %s"), *NodePath, *Name, **Path);
@@ -570,17 +571,13 @@ bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& 
 	FString FontName;
 	if (TextObj->TryGetStringField(TEXT("font"), FontName) && !FontName.IsEmpty())
 	{
-		UFontFace* FontObject = ResolveFont(FontName, NodePath, OutError);
+		UFont* FontObject = ResolveFont(FontName, NodePath, OutError);
 		if (!FontObject)
 		{
 			return false;
 		}
-		// Rebuild the info around the imported font, keeping the size we just resolved.
-		Font = FSlateFontInfo(FontObject, static_cast<float>(Font.Size == 0 ? 24 : Font.Size));
-		if (TextObj->TryGetStringField(TEXT("typeface"), FontName))
-		{
-			Font.TypefaceFontName = FName(FontName);
-		}
+		// Rebuild the info around the imported UFont, keeping the size resolved above.
+		Font = FSlateFontInfo(static_cast<const UObject*>(FontObject), static_cast<float>(Font.Size == 0 ? 24 : Font.Size), FName(TEXT("Regular")));
 	}
 
 	FString Typeface;
@@ -613,6 +610,7 @@ bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& 
 	return true;
 }
 }
+
 
 
 

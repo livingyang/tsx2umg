@@ -9,7 +9,9 @@
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
 #include "EditorAssetLibrary.h"
+#include "Engine/Font.h"
 #include "Engine/FontFace.h"
+#include "Fonts/CompositeFont.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -145,10 +147,14 @@ namespace
 
 	/**
 	 * Fonts are built directly rather than through UFontFileImportFactory: that factory calls
-	 * GEditor->GetEditorSubsystem<UImportSubsystem>(), which is null in a commandlet. Creating a
-	 * UFontFace and filling it via InitializeFromBulkData() is the same work minus the editor UI.
+	 * GEditor->GetEditorSubsystem<UImportSubsystem>(), which is null in a commandlet.
+	 *
+	 * A UFontFace on its own only exposes the glyphs the face actually contains, so Latin text
+	 * rendered through it degrades to the "BASIC LATIN" fallback box. What a TextBlock needs is a
+	 * UFont with a runtime cache whose default typeface points at the face: that is the same asset
+	 * the editor produces when you drag a .ttf into the content browser, minus the editor UI.
 	 */
-	bool ImportFontFace(
+	bool ImportFont(
 		const FString& SourceFile,
 		const FString& DestinationPath,
 		const FString& DestinationName,
@@ -162,35 +168,56 @@ namespace
 			return false;
 		}
 
+		const FString FaceName = DestinationName + TEXT("_Face");
 		const FString ObjectPath = FString::Printf(TEXT("%s/%s"), *DestinationPath, *DestinationName);
+		const FString FaceObjectPath = FString::Printf(TEXT("%s/%s"), *DestinationPath, *FaceName);
 		bOutReimported = UEditorAssetLibrary::DoesAssetExist(ObjectPath);
 
 		// UFontFace::InitializeFromBulkData() asserts when the face already carries data, so a
-		// re-run has to start from a clean asset. Safe here: the font lives in the generated
-		// subtree and the widget blueprint that references it is rebuilt right after import.
-		if (bOutReimported)
+		// re-run has to start from clean assets. Safe here: fonts live in the generated subtree and
+		// the widget blueprint that references them is rebuilt right after import.
+		for (const FString& Stale : { ObjectPath, FaceObjectPath })
 		{
-			if (!UEditorAssetLibrary::DeleteAsset(ObjectPath))
+			if (UEditorAssetLibrary::DoesAssetExist(Stale) && !UEditorAssetLibrary::DeleteAsset(Stale))
 			{
-				OutError = FString::Printf(TEXT("E_SAVE: failed to delete stale font face %s"), *ObjectPath);
+				OutError = FString::Printf(TEXT("E_SAVE: failed to delete stale font asset %s"), *Stale);
+				return false;
+			}
+		}
+
+		UFontFace* Face = nullptr;
+		{
+			UPackage* FacePackage = CreatePackage(*FaceObjectPath);
+			Face = NewObject<UFontFace>(FacePackage, UFontFace::StaticClass(), *FaceName, RF_Public | RF_Standalone | RF_Transactional);
+			Face->SourceFilename = SourceFile;
+			Face->LoadingPolicy = EFontLoadingPolicy::Inline;
+			Face->InitializeFromBulkData(SourceFile, EFontHinting::Default, Data.GetData(), Data.Num());
+			Face->CacheSubFaces();
+			FacePackage->MarkPackageDirty();
+			FAssetRegistryModule::AssetCreated(Face);
+			if (!UEditorAssetLibrary::SaveLoadedAsset(Face, false))
+			{
+				OutError = FString::Printf(TEXT("E_SAVE: failed to save font face %s"), *FaceObjectPath);
 				return false;
 			}
 		}
 
 		UPackage* Package = CreatePackage(*ObjectPath);
-		UFontFace* Face = NewObject<UFontFace>(Package, UFontFace::StaticClass(), *DestinationName, RF_Public | RF_Standalone | RF_Transactional);
-		Face->SourceFilename = SourceFile;
-		Face->LoadingPolicy = EFontLoadingPolicy::Inline;
-		Face->InitializeFromBulkData(SourceFile, EFontHinting::Default, Data.GetData(), Data.Num());
-		Face->CacheSubFaces();
+		UFont* Font = NewObject<UFont>(Package, UFont::StaticClass(), *DestinationName, RF_Public | RF_Standalone | RF_Transactional);
+		Font->FontCacheType = EFontCacheType::Runtime;
+		FTypefaceEntry Entry(FName(TEXT("Regular")));
+		Entry.Font = FFontData(Face);
+		Font->CompositeFont.DefaultTypeface.Fonts.Add(Entry);
 		Package->MarkPackageDirty();
-
-		FAssetRegistryModule::AssetCreated(Face);
-		if (!UEditorAssetLibrary::SaveLoadedAsset(Face, false))
+		FAssetRegistryModule::AssetCreated(Font);
+		if (!UEditorAssetLibrary::SaveLoadedAsset(Font, false))
 		{
-			OutError = FString::Printf(TEXT("E_SAVE: failed to save font face %s"), *ObjectPath);
+			OutError = FString::Printf(TEXT("E_SAVE: failed to save font %s"), *ObjectPath);
 			return false;
 		}
+
+		UE_LOG(LogTemp, Display, TEXT("TSX2UMG: font %s -> %s (face %s)"),
+			*DestinationName, *ObjectPath, *FaceObjectPath);
 		return true;
 	}
 
@@ -211,7 +238,7 @@ namespace
 		bool bReimported = false;
 		const bool bOk = (Kind == EAssetKind::Image)
 			? ImportTexture(SourceFile, DestinationPath, DestinationName, bReimported, OutError)
-			: ImportFontFace(SourceFile, DestinationPath, DestinationName, bReimported, OutError);
+			: ImportFont(SourceFile, DestinationPath, DestinationName, bReimported, OutError);
 		if (!bOk)
 		{
 			return false;
@@ -361,6 +388,7 @@ namespace
 		return BuildAssets(AssetObjectPaths);
 	}
 }
+
 
 
 

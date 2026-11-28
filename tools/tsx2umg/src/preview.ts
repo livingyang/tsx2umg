@@ -149,8 +149,11 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 			const color = cssColor((text.color as string | undefined) ?? (widget.style?.color as string | undefined)) ?? tint;
 			const justify = (text.justify as string | undefined) ?? 'left';
 			const align = justify === 'center' ? 'center' : justify === 'right' ? 'flex-end' : 'flex-start';
+			const family = (text.font as string | undefined)
+				? `"asset-${text.font}", var(--font-family)`
+				: 'var(--font-family)';
 			return box(
-				`width:100%;display:flex;align-items:center;justify-content:${align};font-family:var(--font-family);font-size:${size}px;line-height:1.2;color:${color};white-space:pre-wrap;${extra}`,
+				`width:100%;display:flex;align-items:center;justify-content:${align};font-family:${family};font-size:${size}px;line-height:1.2;color:${color};white-space:pre-wrap;${extra}`,
 				escapeHtml(String(content)),
 			);
 		}
@@ -171,11 +174,20 @@ function renderEntry(entry: ChildEntry, parentType: string | undefined): string 
 	return `<div data-widget="${widget.type}" data-name="${escapeHtml(widget.name)}" style="${slotCss}">${renderWidgetInner(widget, widgetStyle)}</div>`;
 }
 
-/** Assets are preview-only: the file URL a manifest `src` points at. */
+/**
+ * Assets are preview-only: the file URL a manifest `src` points at. Font files additionally
+ * register an `asset-<slug>` family so a TextBlock that names a font in the IR previews with
+ * exactly the same TTF the pipeline imports into Unreal.
+ */
 function assetCss(assets: AssetMap): string {
-	return Object.entries(assets)
-		.map(([name, url]) => `[data-asset="${escapeHtml(name)}"]{background-image:url("${url}");}`)
-		.join('\n');
+	const fontExt = /\.(ttf|otf|woff2?)(?:$|\?)/i;
+	const faces = Object.entries(assets)
+		.filter(([, url]) => fontExt.test(url))
+		.map(([name, url]) => `@font-face{font-family:"asset-${name}";src:url("${url}");font-display:block;}`);
+	const images = Object.entries(assets)
+		.filter(([, url]) => !fontExt.test(url))
+		.map(([name, url]) => `[data-asset="${escapeHtml(name)}"]{background-image:url("${url}");}`);
+	return [...faces, ...images].join('\n');
 }
 
 export function renderHtml(ir: UmgIr, assets: AssetMap = {}): string {
