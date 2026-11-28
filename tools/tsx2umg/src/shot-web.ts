@@ -52,7 +52,7 @@ async function main(): Promise<number> {
 	const pageName = /<title>TSX2UMG preview — ([^<]+)<\/title>/.exec(htmlText)?.[1] ?? path.basename(htmlPath, '.html');
 	const slug = pageName.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 	const repoRoot = path.resolve(import.meta.dirname, '..', '..');
-	const outPath = path.resolve(repoRoot, out ?? `build/umg/shots/web_${slug}.png`);
+	const outPath = path.resolve(repoRoot, out ?? `build/shots/web_${slug}.png`);
 	await mkdir(path.dirname(outPath), { recursive: true });
 
 	const [width, height] = size.split('x').map((value) => Number(value));
@@ -86,3 +86,4 @@ main().then((code) => process.exit(code), (error: unknown) => {
 	console.error(error instanceof Error ? error.message : String(error));
 	process.exit(3);
 });
+

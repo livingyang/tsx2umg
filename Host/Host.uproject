@@ -1,0 +1,11 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.7",
+  "Category": "",
+  "Description": "Minimal host project for TSX2UMG. No Source, no Content required: the plugin bakes into Content/Generated/UI.",
+  "Plugins": [
+    { "Name": "EditorScriptingUtilities", "Enabled": true },
+    { "Name": "NNEDenoiser", "Enabled": false },
+    { "Name": "TSX2UMG", "Enabled": true }
+  ]
+}

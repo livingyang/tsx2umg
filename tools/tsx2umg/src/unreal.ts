@@ -1,33 +1,81 @@
 /**
- * Thin wrapper over the UE command line: bake a page, capture a screenshot, and read back the
- * bake report. Every command here is already proven on this machine (see docs §10.5); the CLI
- * only adds argument assembly and exit-code mapping.
+ * Thin wrapper over the UE command line: bake a page, capture a screenshot, read back the report.
+ *
+ * Everything project-specific is discovery, not configuration: set `TSX2UMG_PROJECT` to a
+ * `.uproject` (or a directory containing one), or just run from inside a project and the nearest
+ * `.uproject` above the working directory is used. `UE_ROOT` overrides engine discovery.
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
-export const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+export const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 
-const DEFAULT_PROJECT = path.join(REPO_ROOT, 'PuertsWebDemo', 'PuertsWebDemo.uproject');
-
-export function findEngine(): string {
+function editorExe(engineRoot: string): string | undefined {
 	const candidates = [
-		process.env.UE_ROOT,
-		'C:\\Program Files\\Epic Games\\UE_5.7',
-		'C:\\Program Files\\Epic Games\\UE_5.8',
-		'C:\\Program Files\\Epic Games\\UE_5.0',
-	]
-		.filter((value): value is string => typeof value === 'string' && value.length > 0)
-		.map((root) => path.resolve(root));
+		path.join(engineRoot, 'Engine', 'Binaries', 'Win64', 'UnrealEditor-Cmd.exe'),
+		path.join(engineRoot, 'Engine', 'Binaries', 'Mac', 'UnrealEditor-Cmd'),
+		path.join(engineRoot, 'Engine', 'Binaries', 'Linux', 'UnrealEditor-Cmd'),
+	];
+	return candidates.find((candidate) => existsSync(candidate));
+}
 
-	for (const root of candidates) {
-		if (existsSync(path.join(root, 'Engine', 'Binaries', 'Win64', 'UnrealEditor-Cmd.exe'))) {
-			return root;
-		}
+/** Engine roots to probe: UE_ROOT first, then the usual install layouts, newest version first. */
+export function findEngine(): string {
+	const roots: string[] = [];
+	if (process.env.UE_ROOT) roots.push(path.resolve(process.env.UE_ROOT));
+
+	const installDirs = [
+		'C:\\Program Files\\Epic Games',
+		'D:\\Program Files\\Epic Games',
+		'/Applications/Epic Games',
+		path.join(process.env.HOME ?? '', 'Epic Games'),
+	];
+	for (const dir of installDirs) {
+		if (!dir || !existsSync(dir)) continue;
+		const versions = readdirSync(dir)
+			.filter((name) => name.startsWith('UE_'))
+			.sort()
+			.reverse();
+		for (const version of versions) roots.push(path.join(dir, version));
+	}
+
+	for (const root of roots) {
+		if (editorExe(root)) return root;
 	}
 	throw new Error('TSX2UMG: no Unreal Engine found. Set UE_ROOT to the engine install directory.');
+}
+
+/** Nearest `.uproject`: TSX2UMG_PROJECT first, then walking up from the working directory. */
+export function findProject(explicit?: string): string {
+	const candidate = explicit ?? process.env.TSX2UMG_PROJECT;
+	if (candidate) {
+		const resolved = path.resolve(candidate);
+		if (existsSync(resolved) && resolved.endsWith('.uproject')) return resolved;
+		const found = uprojectsIn(resolved);
+		if (found.length === 1) return found[0];
+		if (found.length > 1) throw new Error(`TSX2UMG: ${resolved} holds several .uproject files: ${found.join(', ')}`);
+		throw new Error(`TSX2UMG: TSX2UMG_PROJECT points at ${resolved}, which is not a .uproject`);
+	}
+
+	let dir = process.cwd();
+	for (let depth = 0; depth < 8; depth += 1) {
+		const found = uprojectsIn(dir);
+		if (found.length === 1) return found[0];
+		if (found.length > 1) throw new Error(`TSX2UMG: ${dir} holds several .uproject files: ${found.join(', ')}`);
+		const parent = path.dirname(dir);
+		if (parent === dir) break;
+		dir = parent;
+	}
+	throw new Error('TSX2UMG: no .uproject found. Run inside a project or set TSX2UMG_PROJECT.');
+}
+
+function uprojectsIn(dir: string): string[] {
+	if (!existsSync(dir)) return [];
+	return readdirSync(dir)
+		.filter((name) => name.endsWith('.uproject'))
+		.map((name) => path.join(dir, name));
 }
 
 export interface RunResult {
@@ -70,20 +118,14 @@ export interface BakeOptions {
 
 export async function bake(options: BakeOptions): Promise<RunResult> {
 	const engine = findEngine();
-	const exe = path.join(engine, 'Engine', 'Binaries', 'Win64', 'UnrealEditor-Cmd.exe');
-	const project = options.projectPath ?? DEFAULT_PROJECT;
+	const exe = editorExe(engine);
+	if (!exe) throw new Error(`TSX2UMG: ${engine} has no UnrealEditor-Cmd binary`);
+	const project = findProject(options.projectPath);
 
-	const args = [
-		project,
-		'-run=TSX2UMG',
-		'-unattended',
-		'-nosplash',
-		'-nopause',
-		`-Ir=${options.irPath}`,
-	];
+	const args = [project, '-run=TSX2UMG', '-unattended', '-nosplash', '-nopause', `-Ir=${path.resolve(options.irPath)}`];
 	if (options.outRoot) args.push(`-Out=${options.outRoot}`);
-	if (options.assetsPath) args.push(`-Assets=${options.assetsPath}`);
-	if (options.reportPath) args.push(`-Report=${options.reportPath}`);
+	if (options.assetsPath) args.push(`-Assets=${path.resolve(options.assetsPath)}`);
+	if (options.reportPath) args.push(`-Report=${path.resolve(options.reportPath)}`);
 	if (options.force) args.push('-Force');
 	args.push('-log');
 	return run(exe, args, options.logPath);
@@ -100,8 +142,9 @@ export interface ShotOptions {
 
 export async function shot(options: ShotOptions): Promise<RunResult> {
 	const engine = findEngine();
-	const exe = path.join(engine, 'Engine', 'Binaries', 'Win64', 'UnrealEditor-Cmd.exe');
-	const project = options.projectPath ?? DEFAULT_PROJECT;
+	const exe = editorExe(engine);
+	if (!exe) throw new Error(`TSX2UMG: ${engine} has no UnrealEditor-Cmd binary`);
+	const project = findProject(options.projectPath);
 
 	const args = [
 		project,
@@ -137,3 +180,4 @@ export async function readReport(reportPath: string): Promise<BakeReport | undef
 		return undefined;
 	}
 }
+

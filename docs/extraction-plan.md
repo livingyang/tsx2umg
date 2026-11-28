@@ -1,6 +1,6 @@
 # TSX2UMG 迁出独立仓库 + 软著登记计划
 
-> 状态：计划稿（2026-11-28）。目的：把 TSX2UMG 从 `livingyang/puerts-web` 里剥离成独立开源仓库，
+> 状态：已执行（2026-11-28，见 `PROVENANCE.md` 与 `CHANGELOG.md`）。仅作决策记录保留。目的：把 TSX2UMG 从 `livingyang/puerts-web` 里剥离成独立开源仓库，
 > 在私有阶段完成清理与登记材料准备，软著受理后再转 public。
 
 ---
@@ -261,3 +261,4 @@ T3+ 受理后：仓库转 public、发 Release、README 加"软著登记号"
 - [ ] 提交软著登记，记下受理号
 - [ ] 受理后转 public，README 挂登记号
 - [ ] （并行）修通道 B 灰底 + 字体复合，再更新 README 截图
+

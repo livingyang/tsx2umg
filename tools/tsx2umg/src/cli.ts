@@ -13,10 +13,11 @@
  * failure. `check` returns 2 on any issue so it composes in scripts.
  */
 
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadPage, typeCheck } from './compile.ts';
+import { loadPage, typeCheck } from './load.ts';
 import { toIr, type UmgIr } from './page.ts';
 import { checkIr } from './check.ts';
 import { renderHtml, type AssetMap } from './preview.ts';
@@ -70,9 +71,14 @@ function printIssues(issues: ReturnType<typeof checkIr>): void {
 	}
 }
 
-async function loadAssets(manifestPath: string | undefined): Promise<{ map: AssetMap; path?: string }> {
+async function loadAssets(manifestPath: string | undefined, explicit = false): Promise<{ map: AssetMap; path?: string }> {
 	if (!manifestPath) return { map: {} };
 	const absolute = path.resolve(REPO_ROOT, manifestPath);
+	if (!existsSync(absolute)) {
+		if (explicit) throw new Error(`assets manifest not found: ${absolute}`);
+		console.error(`warn: no assets manifest (${path.relative(REPO_ROOT, absolute)}); rendering without images`);
+		return { map: {} };
+	}
 	const json = JSON.parse(await readFile(absolute, 'utf8')) as {
 		assets?: Array<{ name: string; type: string; src: string }>;
 	};
@@ -130,7 +136,7 @@ async function cmdIr(options: Options): Promise<number> {
 		printIssues(issues);
 		return 2;
 	}
-	const out = resolveOut(stringFlag(options, 'out'), `build/umg/${slug(ir.name)}.ir.json`);
+	const out = resolveOut(stringFlag(options, 'out'), `build/${slug(ir.name)}.ir.json`);
 	await writeJson(out, ir);
 	console.log(`${out}  (${ir.texts.length} texts)`);
 	return 0;
@@ -147,9 +153,9 @@ async function cmdPreview(options: Options): Promise<number> {
 		printIssues(issues);
 		return 2;
 	}
-	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/umg/assets.json');
+	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
 	const html = renderHtml(ir, assets.map);
-	const out = resolveOut(stringFlag(options, 'out'), `build/umg/preview/${slug(ir.name)}.html`);
+	const out = resolveOut(stringFlag(options, 'out'), `build/preview/${slug(ir.name)}.html`);
 	await mkdir(path.dirname(out), { recursive: true });
 	await writeFile(out, html, 'utf8');
 	console.log(out);
@@ -160,7 +166,7 @@ async function cmdPreview(options: Options): Promise<number> {
 	}
 	if (options.flags.serve === true) {
 		const { servePreview } = await import('./serve.ts');
-		await servePreview(source, Number(stringFlag(options, 'port') ?? 5173), stringFlag(options, 'assets') ?? 'build/umg/assets.json');
+		await servePreview(source, Number(stringFlag(options, 'port') ?? 5173), stringFlag(options, 'assets') ?? 'build/assets.json');
 	}
 	return 0;
 }
@@ -177,10 +183,10 @@ async function cmdBake(options: Options): Promise<number> {
 		return 2;
 	}
 
-	const irPath = resolveOut(stringFlag(options, 'ir-out'), `build/umg/${slug(ir.name)}.ir.json`);
+	const irPath = resolveOut(stringFlag(options, 'ir-out'), `build/${slug(ir.name)}.ir.json`);
 	await writeJson(irPath, ir);
-	const reportPath = resolveOut(stringFlag(options, 'report'), `build/umg/bake-report.json`);
-	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/umg/assets.json');
+	const reportPath = resolveOut(stringFlag(options, 'report'), `build/bake-report.json`);
+	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
 
 	console.log(`baking ${ir.name} -> ${stringFlag(options, 'out') ?? '/Game/Generated/UI'}`);
 	const result = await bake({
@@ -189,7 +195,7 @@ async function cmdBake(options: Options): Promise<number> {
 		assetsPath: assets.path,
 		reportPath,
 		force: options.flags.force === true,
-		logPath: resolveOut(stringFlag(options, 'log'), 'build/umg/bake.log'),
+		logPath: resolveOut(stringFlag(options, 'log'), 'build/bake.log'),
 	});
 
 	const report = await readReport(reportPath);
@@ -203,7 +209,7 @@ async function cmdBake(options: Options): Promise<number> {
 	}
 	console.error(`bake failed (exit ${result.code})`);
 	if (report?.error) console.error(`  ${report.error.code ?? 'E_INTERNAL'} ${report.error.path ?? ''}: ${report.error.message ?? ''}`);
-	else console.error('  no report written; see build/umg/bake.log');
+	else console.error('  no report written; see build/bake.log');
 	return result.code === 2 ? 2 : 3;
 }
 
@@ -214,16 +220,16 @@ async function cmdShot(options: Options): Promise<number> {
 		return 3;
 	}
 	const name = assetPath.split('/').pop() ?? 'shot';
-	const out = resolveOut(stringFlag(options, 'out'), `build/umg/shots/${slug(name)}.png`);
+	const out = resolveOut(stringFlag(options, 'out'), `build/shots/${slug(name)}.png`);
 	const result = await shot({
 		assetPath,
 		outPng: out,
 		size: stringFlag(options, 'size'),
-		verbosePath: stringFlag(options, 'verbose') ? resolveOut(stringFlag(options, 'verbose'), 'build/umg/shots/layout.txt') : undefined,
-		logPath: resolveOut(stringFlag(options, 'log'), 'build/umg/shot.log'),
+		verbosePath: stringFlag(options, 'verbose') ? resolveOut(stringFlag(options, 'verbose'), 'build/shots/layout.txt') : undefined,
+		logPath: resolveOut(stringFlag(options, 'log'), 'build/shot.log'),
 	});
 	if (result.code !== 0) {
-		console.error(`shot failed (exit ${result.code}); see build/umg/shot.log`);
+		console.error(`shot failed (exit ${result.code}); see build/shot.log`);
 		return 3;
 	}
 	console.log(out);
@@ -282,3 +288,6 @@ main().then(
 		process.exit(3);
 	},
 );
+
+
+

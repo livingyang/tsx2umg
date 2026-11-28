@@ -1,0 +1,43 @@
+# Generates local fixtures for trying the pipeline: a gradient PNG and a TTF copied from the
+# system font directory. Nothing here is committed — real fonts have no redistribution right.
+#
+#   pwsh scripts/make-fixtures.ps1
+#   $env:TSX2UMG_FONT = 'C:\path\to\your.ttf'   # optional, overrides the system Arial
+#
+# Output: build/art/bg.png, build/art/title.ttf, build/assets.json
+
+param(
+	[string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+)
+
+$art = Join-Path $RepoRoot 'build\art'
+New-Item -ItemType Directory -Force $art | Out-Null
+
+Add-Type -AssemblyName System.Drawing
+$size = 256
+$bitmap = New-Object System.Drawing.Bitmap $size, $size
+for ($y = 0; $y -lt $size; $y++) {
+	$t = $y / ($size - 1)
+	$r = [int](0x2D + (0x0B - 0x2D) * $t)
+	$g = [int](0x6C + (0x3A - 0x6C) * $t)
+	$b = [int](0xDF + (0x8A - 0xDF) * $t)
+	for ($x = 0; $x -lt $size; $x++) { $bitmap.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, $r, $g, $b)) }
+}
+$bitmap.Save((Join-Path $art 'bg.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$bitmap.Dispose()
+
+$font = if ($env:TSX2UMG_FONT) { $env:TSX2UMG_FONT } else { Join-Path $env:WINDIR 'Fonts\arial.ttf' }
+if (-not (Test-Path $font)) { throw "no font found; set TSX2UMG_FONT to a .ttf" }
+Copy-Item $font (Join-Path $art 'title.ttf') -Force
+
+@'
+{
+  "schema": "tsx2umg-assets/1",
+  "assets": [
+    { "name": "T_Bg", "type": "image", "src": "art/bg.png" },
+    { "name": "F_Title", "type": "font", "src": "art/title.ttf" }
+  ]
+}
+'@ | Set-Content (Join-Path $RepoRoot 'build\assets.json') -Encoding utf8
+
+Write-Host "fixtures ready: $art"

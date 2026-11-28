@@ -1,0 +1,70 @@
+import { describe, expect, test } from 'bun:test';
+import { checkIr, type Issue } from '../src/check.ts';
+import type { UmgIr } from '../src/page.ts';
+
+function codes(issues: Issue[]): string[] {
+	return issues.map((issue) => issue.code);
+}
+
+/** A minimal legal page: one CanvasPanel root, one child with a fill slot. */
+function base(): UmgIr {
+	return {
+		schema: 'umg-ir/1',
+		name: 'T',
+		design: [100, 100],
+		root: {
+			type: 'CanvasPanel',
+			name: 'Root',
+			children: [{ slot: { anchors: [0, 0, 1, 1] }, widget: { type: 'TextBlock', name: 'A', text: { default: 'x' } } }],
+		},
+		texts: [{ key: 'a.x', default: 'x' }],
+	};
+}
+
+describe('check mirrors the baker', () => {
+	test('accepts a legal page', () => {
+		expect(checkIr(base())).toEqual([]);
+	});
+
+	test('rejects a duplicate widget name under one parent', () => {
+		const ir = base();
+		ir.root.children!.push({ slot: { anchors: [0, 0, 1, 1] }, widget: { type: 'TextBlock', name: 'A', text: { default: 'y' } } });
+		expect(codes(checkIr(ir))).toContain('E_IR_NAME');
+	});
+
+	test('rejects a canvas child with no anchors and no offsets', () => {
+		const ir = base();
+		ir.root.children![0].slot = {};
+		expect(codes(checkIr(ir))).toContain('E_IR_SLOT');
+	});
+
+	test('rejects a box slot field on a canvas child', () => {
+		const ir = base();
+		ir.root.children![0].slot = { anchors: [0, 0, 1, 1], padding: [0, 0, 0, 0] };
+		expect(codes(checkIr(ir)).join(' ')).toContain('E_IR_SLOT');
+	});
+
+	test('rejects text on a non-TextBlock widget', () => {
+		const ir = base();
+		ir.root.children![0].widget = { type: 'Image', name: 'Img', brush: { image: 'T_Bg' }, text: { default: 'x' } };
+		expect(codes(checkIr(ir))).toContain('E_IR_SCHEMA');
+	});
+
+	test('rejects a bad colour literal', () => {
+		const ir = base();
+		ir.root.children![0].widget.style = { color: '#FFF' };
+		expect(codes(checkIr(ir))).toContain('E_IR_SCHEMA');
+	});
+
+	test('rejects a non-container root', () => {
+		const ir = base();
+		ir.root = { type: 'TextBlock', name: 'Txt', text: { default: 'x' } };
+		expect(codes(checkIr(ir))).toContain('E_IR_SCHEMA');
+	});
+
+	test('rejects duplicate localizable keys', () => {
+		const ir = base();
+		ir.texts.push({ key: 'a.x', default: 'dupe' });
+		expect(codes(checkIr(ir))).toContain('E_IR_SCHEMA');
+	});
+});

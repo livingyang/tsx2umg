@@ -1,0 +1,33 @@
+# build outputs (IR, preview html, shots, reports, logs, fixtures)
+build/
+
+# author-side
+node_modules/
+*.tsx2umg.mjs
+
+# UE host project noise
+Host/Binaries/
+Host/Intermediate/
+Host/DerivedDataCache/
+Host/Saved/
+Host/Content/Generated/
+*.uproject.user
+*.sln
+
+# editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# local fixtures (fonts and generated art are never committed)
+tools/fixtures/out/
+
+# plugin binaries and the host-facing junction are build/machine state
+Plugins/TSX2UMG/Binaries/
+Plugins/TSX2UMG/Intermediate/
+Host/Plugins/
+
+# UE writes machine-specific tokens into Host/Config
+Host/Config/

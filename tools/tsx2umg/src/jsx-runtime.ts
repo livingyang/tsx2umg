@@ -260,3 +260,36 @@ export function jsx(tag: Tag, props: AnyProps, key?: string): ChildEntry {
 export const jsxs = jsx;
 export const jsxDEV = jsx;
 export const Fragment = 'Fragment';
+
+/**
+ * The whitelist, exported from the runtime module so `tsc` (react-jsx) and Bun's dev runtime
+ * resolve it through the same `tsx2umg/jsx-runtime` specifier. Lowercase keys only: TypeScript
+ * consults `JSX.IntrinsicElements` exclusively for lowercase tag names, so `<canvas>` is checked
+ * here while `<Canvas>` would be read as a component value and slip past the whitelist.
+ */
+export namespace JSX {
+	export interface Element extends ChildEntry {}
+	export interface ElementChildrenAttribute {
+		children: {};
+	}
+	export interface IntrinsicElements {
+		/** CanvasPanel — absolute anchors. The usual page root. */
+		canvas: ContainerProps;
+		/** VerticalBox — children stack top to bottom. */
+		vbox: ContainerProps;
+		/** HorizontalBox — children run left to right. */
+		hbox: ContainerProps;
+		/** Overlay — children stack on top of each other. */
+		overlay: ContainerProps;
+		/** SizeBox — constrains the wrapped child. */
+		sizebox: ContainerProps;
+		/** Button — no events; gameplay binds by widget name. At most one child. */
+		button: ButtonProps;
+		/** Image — texture from the assets manifest, stretch / box / border. */
+		image: ImageProps;
+		/** TextBlock — static or localizable string with an imported font. */
+		text: TextProps;
+		/** Spacer — fixed-size gap inside a box. */
+		spacer: SpacerProps;
+	}
+}

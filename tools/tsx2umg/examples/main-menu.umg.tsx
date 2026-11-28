@@ -25,7 +25,7 @@ export default definePage({
 				<text
 					name="Txt_Title"
 					variable
-					text="Puerts Web"
+					text="TSX2UMG"
 					textKey="mainmenu.title"
 					size={72}
 					font="F_Title"
@@ -53,3 +53,4 @@ export default definePage({
 		</canvas>
 	),
 });
+

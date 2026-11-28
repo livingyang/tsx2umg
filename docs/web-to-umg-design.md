@@ -26,10 +26,10 @@
 
 | 项 | 事实 | 对本方案的影响 |
 |---|---|---|
-| `PuertsWebDemo.uproject` 的 `EngineAssociation` | `5.7` | 正好是首发的目标版本，不用改工程就能开工 |
+| `Host/Host.uproject` 的 `EngineAssociation` | `5.7` | 正好是首发的目标版本，不用改工程就能开工 |
 | 本机引擎 | `UE_5.0` / `UE_5.7` / `UE_5.8`（无 4.27、无 5.9） | 5.7 先行；4.27/5.9 需另装才能宣称已支持 |
 | 编译环境 | VS2022 已装 | 插件（C++ 模块）可以直接编 Editor target |
-| 现有插件 | `Plugins/Puerts`、`Plugins/PuertsWebBrowser` | 新插件同目录并列，互不依赖 |
+| 现有插件 | 无（`Host/` 是空工程，只启用 TSX2UMG） | 独立仓库不依赖任何宿主插件 |
 | Content 目录 | 有 `Web`、`UMG`（`WB_WebUMG` 那批），**没有 `UI`** | `/Game/Generated/UI` 与 `/Game/UI` 都不撞名 |
 
 ---
@@ -140,12 +140,12 @@ Plugins/TSX2UMG/Source/TSX2UMG/
 
 ```
 # 4.27
-UE4Editor-Cmd.exe PuertsWebDemo.uproject -run=TSX2UMG -unattended -nosplash
+UE4Editor-Cmd.exe Host/Host.uproject -run=TSX2UMG -unattended -nosplash
   -Ir="build/umg/MainMenu.json" -Assets="build/umg/assets.manifest.json"
   -Out="/Game/Generated/UI" -Report="build/umg/bake-report.json"
 
 # 5.x
-UnrealEditor-Cmd.exe PuertsWebDemo.uproject -run=TSX2UMG -unattended -nosplash <同上参数>
+UnrealEditor-Cmd.exe Host/Host.uproject -run=TSX2UMG -unattended -nosplash <同上参数>
 ```
 
 - 参数由 `UCommandlet::Main(const FString& Params)` 解析（`FParse::Value`），返回值即进程退出码：`0` 成功、`2` 模板/资产校验失败、`3` 烘焙失败；
@@ -211,7 +211,7 @@ UnrealEditor-Cmd.exe PuertsWebDemo.uproject -run=TSX2UMG -unattended -nosplash <
 
 ```tsx
 // ui-src/pages/main-menu.umg.tsx
-import { Canvas, VBox, Btn, Text, Img, theme } from "@puerts-web/umg";
+import { Canvas, VBox, Btn, Text, Img, theme } from "tsx2umg";
 
 export default (
   <Canvas design={[1920, 1080]}>
@@ -561,7 +561,7 @@ tsx2umg verify   # 三方比对（reference 截图 / web / umg）+ 指标 JSON +
 
 ```
 tsx2umg/                        # Node 侧（TSX 编译 + 类型层 + 预览器 + CLI），独立 workspace
-PuertsWebDemo/Plugins/TSX2UMG/  # 编辑器插件（只有编辑器模块，无 Python、无第三方依赖）
+Plugins/TSX2UMG/  # 编辑器插件（只有编辑器模块，无 Python、无第三方依赖）
   TSX2UMG.uplugin               # Type: Editor, LoadingPhase: PostEngineInit（不写 EngineVersion）
   Source/TSX2UMG/
     TSX2UMG.Build.cs            # 唯一按版本切模块依赖的地方
@@ -617,7 +617,7 @@ M1 验收：§10.3 的 golden page 在 Web 与 UMG 双渲染通过四级阈值�
 **链路（M0，纯 5.7 实测）**
 
 ```
-UnrealEditor-Cmd.exe PuertsWebDemo.uproject -run=TSX2UMG -unattended -nosplash -nopause \
+UnrealEditor-Cmd.exe Host/Host.uproject -run=TSX2UMG -unattended -nosplash -nopause \
   -Ir=build/umg/smoke.json -Assets=build/umg/assets.json \
   -Out=/Game/Generated/UI -Report=build/umg/bake-report.json
 ```
@@ -841,7 +841,7 @@ Figma 仍然可作为补充来源（客户给设计稿时），但同样要走 �
 | 9 | 插件 / 模块 / Commandlet / CLI 统一命名 `TSX2UMG` | §3.5 |
 | 10 | 先跑通 5.7，M0 只做 5 类控件的最小闭环 | 需求方确认 |
 | 11 | 使用者是 Agent：必须有 `new` / `check` / `dev` 三段不依赖 UE 的闭环，错误输出为机器可读 JSON | §10.2 |
-| 12 | 插件放 `PuertsWebDemo/Plugins/TSX2UMG`（与 Puerts/PuertsWebBrowser 同目录，随工程走） | 需求方确认 |
+| 12 | 插件放 `Plugins/TSX2UMG`（`Host/Host.uproject` 通过 junction 引用） | 需求方确认 |
 | 13 | M0 验收范围 = **Canvas + Image + Text + Button + VBox** 五类 | 需求方确认（覆盖 Slot/文本/九宫格/交互标记） |
 
 ### 12.2 开工前确认（已全部关闭）
@@ -881,4 +881,6 @@ A / B / C 三项已定：A 按默认 → 见 12.1 第 12 条；B → 手工区�
 4. **时间纪律**：申请日前不要公开发布——GitHub 仓库转 public、博客/论坛发帖、会议宣讲都构成现有技术（中国专利仅特定情形有 6 个月宽限期，不要指望它）。当前仓库是私有的，符合要求；这也是建议"文档先内部讨论、别急着公开"的原因。
 
 另需清醒的一点：方法专利挡不住别人"独立研发类似工具"，它的现实价值主要在对外许可/商业化插件、投标资质与防御性布局。若这套东西只自用，软著 + 商业秘密（不公开源码）性价比更高。
+
+
 

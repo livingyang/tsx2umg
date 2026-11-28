@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadPage } from './compile.ts';
+import { loadPage } from './load.ts';
 import { toIr } from './page.ts';
 import { checkIr } from './check.ts';
 import { renderHtml, type AssetMap } from './preview.ts';
@@ -52,3 +52,4 @@ export async function servePreview(sourceFile: string, port: number, assetsPath:
 	await new Promise<void>((resolve) => server.listen(port, resolve));
 	console.log(`preview: http://localhost:${port}/  (Ctrl+C to stop)`);
 }
+

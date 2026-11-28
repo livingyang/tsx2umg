@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  author-side:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/tsx2umg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck          # whitelist + prop types, must stay zero
+      - run: bun test                   # unit tests, no engine involved
+      - run: bun run check              # example page: type check + IR validation
+      - run: bun run ir
+      - run: bun run preview
+      - run: git diff --exit-code --stat || (echo "::error::generated files are not deterministic" && exit 1)
+
+  plugin-source:
+    # Compiling the plugin needs a UE installation, which CI does not have.
+    # Instead: fail if the compat layer leaked into non-compat files.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: only TSX2UMGCompat.cpp may use UE_VERSION macros
+        run: |
+          set -e
+          hits=$(grep -rn "UE_VERSION_" Plugins/TSX2UMG --include=*.cpp --include=*.h | grep -v "TSX2UMGCompat.cpp" || true)
+          if [ -n "$hits" ]; then
+            echo "$hits"
+            echo "::error::version conditionals must live in TSX2UMGCompat.cpp only"
+            exit 1
+          fi

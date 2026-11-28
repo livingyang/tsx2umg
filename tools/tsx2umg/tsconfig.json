@@ -1,1 +1,22 @@
-{"compilerOptions":{"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","jsx":"preserve","types":["node"],"strict":true,"noEmit":true,"allowImportingTsExtensions":true,"skipLibCheck":true},"include":["src","examples"]}
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "tsx2umg",
+    "baseUrl": ".",
+    "paths": {
+      "tsx2umg/jsx-runtime": ["./src/jsx-runtime.ts"],
+      "tsx2umg/jsx-dev-runtime": ["./src/jsx-runtime.ts"]
+    },
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true
+  },
+  "include": ["src", "examples", "test"]
+}
+
