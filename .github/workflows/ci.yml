@@ -20,9 +20,14 @@ jobs:
       - run: bun run typecheck          # whitelist + prop types, must stay zero
       - run: bun test                   # unit tests, no engine involved
       - run: bun run check              # example page: type check + IR validation
-      - run: bun run ir
+      - name: IR contract stays byte-identical
+        # The IR is a build intermediate and never enters Content/, so `git diff` on ignored
+        # paths proves nothing. Compare against the committed golden file instead: this is what
+        # catches an accidental schema change or a non-deterministic field.
+        run: |
+          bun src/cli.ts ir examples/main-menu.umg.tsx --out build/ci.ir.json
+          diff -u test/fixtures/main-menu.ir.json build/ci.ir.json
       - run: bun run preview
-      - run: git diff --exit-code --stat || (echo "::error::generated files are not deterministic" && exit 1)
 
   plugin-source:
     # Compiling the plugin needs a UE installation, which CI does not have.

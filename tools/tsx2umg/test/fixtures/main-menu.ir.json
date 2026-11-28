@@ -1,0 +1,171 @@
+{
+	"schema": "umg-ir/1",
+	"name": "MainMenu",
+	"design": [
+		1920,
+		1080
+	],
+	"root": {
+		"type": "CanvasPanel",
+		"name": "Root",
+		"children": [
+			{
+				"slot": {
+					"anchors": [
+						0,
+						0,
+						1,
+						1
+					],
+					"offsets": [
+						0,
+						0,
+						0,
+						0
+					]
+				},
+				"widget": {
+					"type": "Image",
+					"name": "Bg",
+					"brush": {
+						"image": "T_Bg"
+					}
+				}
+			},
+			{
+				"slot": {
+					"anchors": [
+						0.5,
+						0.5,
+						0.5,
+						0.5
+					],
+					"offsets": [
+						-260,
+						-220,
+						260,
+						220
+					]
+				},
+				"widget": {
+					"type": "VerticalBox",
+					"name": "MenuBox",
+					"children": [
+						{
+							"slot": {
+								"padding": [
+									0,
+									0,
+									0,
+									40
+								],
+								"vAlign": "start"
+							},
+							"widget": {
+								"type": "TextBlock",
+								"name": "Txt_Title",
+								"style": {
+									"color": "#FFFFFFFF"
+								},
+								"text": {
+									"default": "TSX2UMG",
+									"key": "mainmenu.title",
+									"size": 72,
+									"font": "F_Title",
+									"justify": "center"
+								},
+								"variable": true
+							}
+						},
+						{
+							"slot": {
+								"padding": [
+									0,
+									0,
+									0,
+									16
+								],
+								"vAlign": "start"
+							},
+							"widget": {
+								"type": "Button",
+								"name": "Btn_Start",
+								"style": {
+									"color": "#2D6CDFFF"
+								},
+								"variable": true,
+								"children": [
+									{
+										"widget": {
+											"type": "TextBlock",
+											"name": "Txt_Start",
+											"style": {
+												"color": "#FFFFFFFF"
+											},
+											"text": {
+												"default": "开始游戏",
+												"key": "mainmenu.start",
+												"size": 32,
+												"justify": "center"
+											}
+										}
+									}
+								]
+							}
+						},
+						{
+							"slot": {
+								"padding": [
+									0,
+									0,
+									0,
+									16
+								],
+								"vAlign": "start"
+							},
+							"widget": {
+								"type": "Button",
+								"name": "Btn_Quit",
+								"style": {
+									"color": "#3A3A3AFF"
+								},
+								"variable": true,
+								"children": [
+									{
+										"widget": {
+											"type": "TextBlock",
+											"name": "Txt_Quit",
+											"style": {
+												"color": "#FFFFFFFF"
+											},
+											"text": {
+												"default": "退出游戏",
+												"key": "mainmenu.quit",
+												"size": 32,
+												"justify": "center"
+											}
+										}
+									}
+								]
+							}
+						}
+					]
+				}
+			}
+		]
+	},
+	"texts": [
+		{
+			"key": "mainmenu.title",
+			"default": "TSX2UMG"
+		},
+		{
+			"key": "mainmenu.start",
+			"default": "开始游戏"
+		},
+		{
+			"key": "mainmenu.quit",
+			"default": "退出游戏"
+		}
+	]
+}

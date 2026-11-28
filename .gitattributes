@@ -1,0 +1,7 @@
+# This repo is built on Windows and checked on Linux CI. Keep every text file LF so the
+# golden IR fixture and the CLI output stay byte-identical across platforms.
+* text=auto eol=lf
+
+*.png binary
+*.uasset binary
+*.dll binary

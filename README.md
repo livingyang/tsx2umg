@@ -1,5 +1,8 @@
 # TSX2UMG
 
+[![ci](https://github.com/livingyang/tsx2umg/actions/workflows/ci.yml/badge.svg)](https://github.com/livingyang/tsx2umg/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Bake typed TSX templates into **native UMG Widget Blueprints** — offline, no runtime, no Figma, no Python.
 
 You write a page as restricted TSX (`.umg.tsx`). The tags are a whitelist, so a tag or prop UMG cannot bake is a **TypeScript compile error**, not a runtime failure. The page compiles to `umg-ir/1`, and a single C++ editor plugin bakes that IR into `WBP_*.uasset` plus auto-imported Texture / FontFace assets. The shipped game contains no JS, no CEF, no JSON parser: nothing knows the UI was authored as TSX.
