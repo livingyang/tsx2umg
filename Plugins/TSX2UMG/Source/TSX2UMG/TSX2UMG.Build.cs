@@ -31,6 +31,7 @@ public class TSX2UMG : ModuleRules
 			"Json",
 			"JsonUtilities",
 			"RenderCore",
+			"ImageWrapper",
 			
 			"Projects"
 		});

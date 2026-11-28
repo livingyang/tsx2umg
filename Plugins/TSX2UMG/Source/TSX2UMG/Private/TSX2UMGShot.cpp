@@ -108,7 +108,17 @@ namespace TSX2UMG
 				{
 					if (UTexture2D* Tex = Cast<UTexture2D>(AsImage->GetBrush().GetResourceObject()))
 					{
-						Detail += FString::Printf(TEXT(" texValid=%d hasRes=%d"), Tex->IsValidLowLevel() ? 1 : 0, Tex->GetResource() ? 1 : 0);
+						const FSlateBrush& Brush = AsImage->GetBrush();
+						Detail += FString::Printf(TEXT(" texValid=%d hasRes=%d size=%dx%d fmt=%d mips=%d imgType=%d imgSize=%.0fx%.0f"),
+							Tex->IsValidLowLevel() ? 1 : 0,
+							Tex->GetResource() ? 1 : 0,
+							Tex->GetSizeX(),
+							Tex->GetSizeY(),
+							static_cast<int32>(Tex->GetPixelFormat()),
+							Tex->GetPlatformData() ? Tex->GetPlatformData()->Mips.Num() : -1,
+							static_cast<int32>(Brush.GetImageType()),
+							Brush.ImageSize.X,
+							Brush.ImageSize.Y);
 					}
 				}
 				FString Line;
@@ -145,6 +155,49 @@ namespace TSX2UMG
 		// Textures referenced by the widget are loaded lazily; make sure their RHI resources
 		// exist on the render thread before Slate tries to bind them (otherwise every box brush
 		// falls back to Slate's "missing resource" placeholder).
+		{
+			TArray<UWidget*> AllWidgets;
+			if (Widget->WidgetTree)
+			{
+				Widget->WidgetTree->GetAllWidgets(AllWidgets);
+			}
+			for (UWidget* Each : AllWidgets)
+			{
+				UImage* AsImage = Cast<UImage>(Each);
+				if (!AsImage)
+				{
+					continue;
+				}
+				UTexture2D* Tex = Cast<UTexture2D>(AsImage->GetBrush().GetResourceObject());
+				if (!Tex)
+				{
+					continue;
+				}
+				// The RHI resource can be created from placeholder platform data before the package
+				// has finished loading the real mips, which leaves the texture at the default 32x32
+				// and Slate sampling nothing. Rebuild it whenever the reported size disagrees.
+				if (Tex->GetPlatformData() && Tex->GetSizeX() != Tex->GetPlatformData()->SizeX)
+				{
+					Tex->ReleaseResource();
+					Tex->UpdateResource();
+					Tex->BlockOnAnyAsyncBuild();
+					UE_LOG(LogTemp, Display, TEXT("TSX2UMG: rebuilt resource %s -> %dx%d"),
+						*Tex->GetName(), Tex->GetSizeX(), Tex->GetSizeY());
+				}
+
+				// Slate only samples a brush whose ImageType is FullColor; a brush that was authored
+				// through a path that left it at NoResource falls back to the "missing resource"
+				// draw. Reattach the resource before rendering so the shot reflects the texture.
+				FSlateBrush Brush = AsImage->GetBrush();
+				Brush.SetResourceObject(Tex);
+				Brush.ImageType = ESlateBrushImageType::FullColor;
+				if (Tex->GetSizeX() > 0 && Tex->GetSizeY() > 0)
+				{
+					Brush.ImageSize = FVector2D((float)Tex->GetSizeX(), (float)Tex->GetSizeY());
+				}
+				AsImage->SetBrush(Brush);
+			}
+		}
 		FlushRenderingCommands();
 
 		FWidgetRenderer Renderer(/*bUseGammaCorrection*/ false);

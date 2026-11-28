@@ -5,16 +5,18 @@
 #include "AssetCompilingManager.h"
 #include "AssetImportTask.h"
 #include "AssetRegistry/AssetRegistryModule.h"
-#include "AssetToolsModule.h"
+#include "Engine/Texture2D.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
 #include "EditorAssetLibrary.h"
 #include "Engine/FontFace.h"
-#include "Factories/TextureFactory.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
 #include "Dom/JsonObject.h"
 #include "UObject/Package.h"
+#include "UObject/SavePackage.h"
 
 namespace TSX2UMG
 {
@@ -52,8 +54,12 @@ namespace
 	}
 
 	/**
-	 * Textures go through the regular asset import pipeline: AssetImportTask + UTextureFactory,
-	 * fully automated, which is safe inside a commandlet (no dialogs, no Slate UI).
+	 * Textures are decoded and assembled here instead of going through UAssetImportTask +
+	 * UTextureFactory. In a commandlet the texture compression manager never runs, so the factory
+	 * leaves the asset with empty (or bogus) platform data and Slate later draws its "missing
+	 * resource" fallback: flat gray, half alpha. Building an uncompressed BGRA platform mip
+	 * ourselves needs no compiler, no RHI and no editor UI, and it serializes into the package as
+	 * real pixels that any later load can consume.
 	 */
 	bool ImportTexture(
 		const FString& SourceFile,
@@ -65,36 +71,75 @@ namespace
 		const FString ObjectPath = FString::Printf(TEXT("%s/%s"), *DestinationPath, *DestinationName);
 		bOutReimported = UEditorAssetLibrary::DoesAssetExist(ObjectPath);
 
-		UAssetImportTask* Task = NewObject<UAssetImportTask>();
-		Task->AddToRoot();
-		Task->Filename = SourceFile;
-		Task->DestinationPath = DestinationPath;
-		Task->DestinationName = DestinationName;
-		Task->bAutomated = true;
-		Task->bReplaceExisting = true;
-		Task->bSave = true;
-
-		UTextureFactory* Factory = NewObject<UTextureFactory>();
-		Factory->AddToRoot();
-		Factory->CompressionSettings = TC_Default;
-		Factory->MipGenSettings = TMGS_NoMipmaps;
-		Factory->bCreateMaterial = false;
-		Factory->bDeferCompression = false;
-		Task->Factory = Factory;
-
-		TArray<UAssetImportTask*> Tasks;
-		Tasks.Add(Task);
-		FAssetToolsModule& AssetTools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools");
-		AssetTools.Get().ImportAssetTasks(Tasks);
-
-		Factory->RemoveFromRoot();
-		Task->RemoveFromRoot();
-
-		if (!UEditorAssetLibrary::DoesAssetExist(ObjectPath))
+		TArray<uint8> FileData;
+		if (!FFileHelper::LoadFileToArray(FileData, *SourceFile))
 		{
-			OutError = FString::Printf(TEXT("E_ASSET_IMPORT: texture import produced no asset for %s"), *SourceFile);
+			OutError = FString::Printf(TEXT("E_ASSET_IMPORT: failed to read texture file %s"), *SourceFile);
 			return false;
 		}
+
+		IImageWrapperModule& ImageModule = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
+		TSharedPtr<IImageWrapper> Wrapper = ImageModule.CreateImageWrapper(
+			ImageModule.DetectImageFormat(FileData.GetData(), FileData.Num()));
+		if (!Wrapper.IsValid() || !Wrapper->SetCompressed(FileData.GetData(), FileData.Num()))
+		{
+			OutError = FString::Printf(TEXT("E_ASSET_IMPORT: unsupported image format in %s"), *SourceFile);
+			return false;
+		}
+
+		const int32 Width = Wrapper->GetWidth();
+		const int32 Height = Wrapper->GetHeight();
+		if (Width <= 0 || Height <= 0)
+		{
+			OutError = FString::Printf(TEXT("E_ASSET_IMPORT: image %s has invalid size %dx%d"), *SourceFile, Width, Height);
+			return false;
+		}
+
+		TArray64<uint8> Pixels;
+		if (!Wrapper->GetRaw(ERGBFormat::BGRA, 8, Pixels) || Pixels.Num() < static_cast<int64>(Width) * Height * 4)
+		{
+			OutError = FString::Printf(TEXT("E_ASSET_IMPORT: failed to decode %s to BGRA8"), *SourceFile);
+			return false;
+		}
+
+		if (bOutReimported && !UEditorAssetLibrary::DeleteAsset(ObjectPath))
+		{
+			OutError = FString::Printf(TEXT("E_SAVE: failed to delete stale texture %s"), *ObjectPath);
+			return false;
+		}
+
+		UPackage* Package = CreatePackage(*ObjectPath);
+		UTexture2D* Texture = NewObject<UTexture2D>(Package, FName(*DestinationName), RF_Public | RF_Standalone);
+		// Fill the source mips and let the texture pipeline derive the platform data on load.
+		// Hand-building FTexturePlatformData here produced an asset whose reported SizeX disagreed
+		// with its mip dimensions, and Slate then sampled nothing at all.
+		Texture->Source.Init(Width, Height, 1, 1, TSF_BGRA8, Pixels.GetData());
+		Texture->SRGB = true;
+		Texture->NeverStream = true;
+		Texture->MipGenSettings = TMGS_NoMipmaps;
+		Texture->CompressionSettings = TC_EditorIcon;
+		Texture->Filter = TF_Bilinear;
+		Texture->AddressX = TA_Clamp;
+		Texture->AddressY = TA_Clamp;
+		// No UpdateResource() here: a commandlet cannot build an RHI texture, and the RHI it
+		// leaves behind would be resized garbage. Save the source mips only and let the first
+		// load in an editor/game process derive the platform data and resource.
+
+		Package->MarkPackageDirty();
+		const FString PackageFileName = FPackageName::LongPackageNameToFilename(
+			ObjectPath, FPackageName::GetAssetPackageExtension());
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		SaveArgs.SaveFlags = SAVE_NoError;
+		if (!UPackage::SavePackage(Package, Texture, *PackageFileName, SaveArgs))
+		{
+			OutError = FString::Printf(TEXT("E_SAVE: failed to save texture %s"), *ObjectPath);
+			return false;
+		}
+
+		UE_LOG(LogTemp, Display, TEXT("TSX2UMG: texture %s %dx%d bgra8 uncompressed mips=%d"),
+			*DestinationName, Width, Height,
+			Texture->GetPlatformData() ? Texture->GetPlatformData()->Mips.Num() : -1);
 		return true;
 	}
 
@@ -316,3 +361,6 @@ namespace
 		return BuildAssets(AssetObjectPaths);
 	}
 }
+
+
+

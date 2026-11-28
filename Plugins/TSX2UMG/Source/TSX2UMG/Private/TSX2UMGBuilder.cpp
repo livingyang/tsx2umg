@@ -489,12 +489,18 @@ bool FTSX2UMGBuilder::ApplyBrush(UWidget* Widget, const TSharedPtr<FJsonObject>&
 		}
 		if (Image)
 		{
-			Image->SetBrushFromTexture(Texture, false);
-			{
-				FSlateBrush Brush = Image->GetBrush();
-				Brush.DrawAs = ESlateBrushDrawType::Image;
-				Image->SetBrush(Brush);
-			}
+			// Build the brush explicitly instead of relying on SetBrushFromTexture: the helper
+			// leaves ImageType at NoResource in some paths, and a brush with NoResource is drawn
+			// through Slate's "missing resource" fallback (flat gray, half alpha) even though the
+			// texture object and its RHI resource are perfectly fine.
+			FSlateBrush Brush = Image->GetBrush();
+			Brush.SetResourceObject(Texture);
+			Brush.ImageType = ESlateBrushImageType::FullColor;
+			Brush.DrawAs = ESlateBrushDrawType::Image;
+			Brush.ImageSize = FVector2D(
+				static_cast<float>(Texture->GetSizeX()),
+				static_cast<float>(Texture->GetSizeY()));
+			Image->SetBrush(Brush);
 		}
 		else
 		{
