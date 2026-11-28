@@ -24,11 +24,11 @@ jobs:
         # The IR is a build intermediate and never enters Content/, so `git diff` on ignored
         # paths proves nothing. Compare against the committed golden file instead: this is what
         # catches an accidental schema change or a non-deterministic field.
-        # Run from the repo root: the CLI resolves --out against the repo root, not the CWD.
-        working-directory: ${{ github.workspace }}
+        # Stay in tools/tsx2umg (Bun resolves tsconfig paths from here); the CLI writes --out
+        # relative to the repo root, so the generated file is two levels up.
         run: |
-          bun tools/tsx2umg/src/cli.ts ir tools/tsx2umg/examples/main-menu.umg.tsx --out build/ci.ir.json
-          diff -u tools/tsx2umg/test/fixtures/main-menu.ir.json build/ci.ir.json
+          bun src/cli.ts ir examples/main-menu.umg.tsx --out build/ci.ir.json
+          diff -u test/fixtures/main-menu.ir.json ../../build/ci.ir.json
       - run: bun run preview
 
   plugin-source:
