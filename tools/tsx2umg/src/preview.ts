@@ -149,8 +149,10 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 			const color = cssColor((text.color as string | undefined) ?? (widget.style?.color as string | undefined)) ?? tint;
 			const justify = (text.justify as string | undefined) ?? 'left';
 			const align = justify === 'center' ? 'center' : justify === 'right' ? 'flex-end' : 'flex-start';
+			// Single quotes inside the inline style attribute: a double quote would terminate the
+			// attribute and silently drop every declaration after it (including font-size).
 			const family = (text.font as string | undefined)
-				? `"asset-${text.font}", var(--font-family)`
+				? `'asset-${text.font}', var(--font-family)`
 				: 'var(--font-family)';
 			return box(
 				`width:100%;display:flex;align-items:center;justify-content:${align};font-family:${family};font-size:${size}px;line-height:1.2;color:${color};white-space:pre-wrap;${extra}`,

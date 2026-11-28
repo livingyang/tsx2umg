@@ -7,6 +7,7 @@
  *   tsx2umg preview <page.umg.tsx> [--out f.html] [--open] [--serve]
  *   tsx2umg bake    <page.umg.tsx> [--assets m.json] [--out /Game/...] [--report f.json] [--force]
  *   tsx2umg shot    <asset path> [--out f.png] [--size 1920x1080]
+ *   tsx2umg shot-web <page.umg.tsx> [--assets m.json] [--out f.png] [--size WxH]
  *   tsx2umg verify  <page.umg.tsx>                     ir -> bake -> shot, one pass
  *
  * Exit codes follow the bake report contract (docs §7.5): 0 ok, 2 author-fixable, 3 execution
@@ -22,6 +23,7 @@ import { toIr, type UmgIr } from './page.ts';
 import { checkIr } from './check.ts';
 import { renderHtml, type AssetMap } from './preview.ts';
 import { bake, readReport, shot, REPO_ROOT } from './unreal.ts';
+import { shotWeb } from './shot-web.ts';
 
 interface Options {
 	positional: string[];
@@ -238,6 +240,33 @@ async function cmdShot(options: Options): Promise<number> {
 	return 0;
 }
 
+async function cmdShotWeb(options: Options): Promise<number> {
+	const source = options.positional[0];
+	if (!source) {
+		console.error('usage: tsx2umg shot-web <page.umg.tsx> [--assets m.json] [--out f.png] [--size WxH]');
+		return 3;
+	}
+	const { ir, issues } = await prepareIr(source);
+	if (issues.length) {
+		printIssues(issues);
+		return 2;
+	}
+	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/assets.json', stringFlag(options, 'assets') !== undefined);
+	const html = renderHtml(ir, assets.map);
+	const htmlPath = resolveOut(stringFlag(options, 'html'), `build/preview/${slug(ir.name)}.html`);
+	await mkdir(path.dirname(htmlPath), { recursive: true });
+	await writeFile(htmlPath, html, 'utf8');
+
+	const out = resolveOut(stringFlag(options, 'out'), `build/shots/web_${slug(ir.name)}.png`);
+	const png = await shotWeb({
+		htmlPath,
+		out,
+		size: stringFlag(options, 'size') ?? `${ir.design[0]}x${ir.design[1]}`,
+	});
+	console.log(png);
+	return 0;
+}
+
 async function cmdVerify(options: Options): Promise<number> {
 	const source = options.positional[0];
 	if (!source) {
@@ -250,11 +279,17 @@ async function cmdVerify(options: Options): Promise<number> {
 	if (previewCode !== 0) return previewCode;
 	const bakeCode = await cmdBake(options);
 	if (bakeCode !== 0) return bakeCode;
+	const webShotCode = await cmdShotWeb(options);
+	if (webShotCode !== 0) return webShotCode;
 
 	const { ir } = await prepareIr(source);
 	const shotCode = await cmdShot({
 		positional: [`${stringFlag(options, 'asset-root') ?? '/Game/Generated/UI'}/WBP_${ir.name}`],
-		flags: options.flags,
+		flags: {
+			...options.flags,
+			size: stringFlag(options, 'size') ?? `${ir.design[0]}x${ir.design[1]}`,
+			out: `build/shots/umg_${slug(ir.name)}.png`,
+		},
 	});
 	return shotCode;
 }
@@ -275,10 +310,12 @@ async function main(): Promise<number> {
 			return cmdBake(options);
 		case 'shot':
 			return cmdShot(options);
+		case 'shot-web':
+			return cmdShotWeb(options);
 		case 'verify':
 			return cmdVerify(options);
 		default:
-			console.error('usage: tsx2umg <check|ir|preview|bake|shot|verify> <args>');
+			console.error('usage: tsx2umg <check|ir|preview|bake|shot|shot-web|verify> <args>');
 			return 3;
 	}
 }
@@ -290,6 +327,7 @@ main().then(
 		process.exit(3);
 	},
 );
+
 
 
 

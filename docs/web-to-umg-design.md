@@ -811,6 +811,38 @@ Figma 仍然可作为补充来源（客户给设计稿时），但同样要走 �
 
 **顺序建议**：M1 先跑通通道 A + 通道 B，把"umg ↔ web"打到近似 0（证明两条内核同源）；再把原网页截图当 reference 收口。这样出问题时永远知道是哪一层的事，而不会变成"看着不一样但不知道谁错了"。
 
+#### 10.4.1 已落地：双出图通道（2026-11-28 实测）
+
+两条通道现在都是 CLI 里的一等命令，不再依赖单独脚本：
+
+```bash
+bun src/cli.ts shot-web examples/main-menu.umg.tsx --assets build/assets.json   # 通道 A → build/shots/web_main-menu.png
+bun src/cli.ts shot /Game/Generated/UI/WBP_MainMenu --size 1920x1080            # 通道 B → build/shots/umg_main-menu.png
+bun src/cli.ts verify examples/main-menu.umg.tsx --assets build/assets.json     # check → ir → preview → bake → 两张图
+```
+
+`verify` 一次跑完上半段流水线并同时落两张图，路径直接打印，交给后续比对脚本消费。通道 A 用 headless Edge/Chrome 的 `--screenshot`，尺寸取 `ir.design`，因此两边天然同 viewport。
+
+**颜色空间（踩坑记录）**：`FWidgetRenderer(/*bUseGammaCorrection*/ false)` 画进的是线性目标，直接导出 8bit PNG 会让所有颜色被"多解码一次"而变暗（同一像素 web `194` / umg `139`）。反过来把 `bUseGammaCorrection` 置 true 也不行——那会对已经是 sRGB 的值再编码一次，背景近黑处被抬成灰（`24,33,54` → `87,101,127`），色偏更明显。
+
+正确解法在读回阶段：用 `ReadPixels` 取原始字节（注意**不要**用 `ReadLinearColorPixels`，它会再解码一次），把字节当线性值，再用 `ConvertFLinearColorsToFColorSRGB` 编码后交给 `PNGCompressImageArray`。修正后同点位误差 ≤ 2/255：
+
+| 采样点 | web | umg（修正后） |
+|---|---|---|
+| (10,10) | 45,108,222 | 46,108,222 |
+| (200,200) | 41,95,194 | 42,96,195 |
+| (1700,900) | 24,33,54 | 22,34,53 |
+
+对齐之后才敢谈布局差异——在此之前所有"颜色不对"的争论其实都是截图工具的问题。
+
+**当前仍存在的差异（下一批修）**：
+
+1. **VBox 子项宽度**：`button` 在 web 侧被拉满成 520px 的横条，在 umg 侧按内容宽度居中（约 200px）。原因是 slot 的横轴对齐默认值两边不一致（web `align-items: stretch`，umg 走 `UVerticalBoxSlot` 的 `HAlign_Fill` 但 Button 自身 DesiredSize 生效）。要选一个语义写进 §6 的 slot 规范，然后两边都按它渲染。
+2. **内容整体偏移**：umg 的 MenuBox 内容中心落在 x≈828，设计点在 960，偏左约 130px；Canvas slot 的 anchor/offset 换算在 `ApplyCanvasSlot` 里还有一处没对齐（怀疑是 `SetSize` 与 `bAutoSize` 的组合）。
+3. **字体度量**：同一份 TTF、同一 `size:72`，web 标题宽 340、umg 宽 455。这条正是 §10.4 里"umg ↔ web 最该接近 0"的项，需要按"外框尺寸与断行点"逐字比对，而不是看整图。
+
+#### 10.4.2 下一步：把比对自动化
+
 ---
 
 ## 11. 风险（按发生概率排序）

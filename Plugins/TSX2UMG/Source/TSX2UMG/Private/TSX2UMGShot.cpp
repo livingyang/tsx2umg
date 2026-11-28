@@ -200,6 +200,10 @@ namespace TSX2UMG
 		}
 		FlushRenderingCommands();
 
+		// The widget renderer draws into a linear target; encoding to sRGB at readback is what makes
+		// the PNG match both the editor viewport and the web preview. Doing it here (instead of
+		// FWidgetRenderer's bUseGammaCorrection) keeps the draw pass untouched: that flag over-encodes
+		// already-sRGB values and lifts near-black pixels to grey.
 		FWidgetRenderer Renderer(/*bUseGammaCorrection*/ false);
 		Renderer.SetIsPrepassNeeded(false);
 		UTextureRenderTarget2D* Target = Renderer.DrawWidget(ScreenshotRoot, DrawSize);
@@ -212,10 +216,37 @@ namespace TSX2UMG
 
 		bool bSaved = false;
 		{
-			TUniquePtr<FArchive> Ar(IFileManager::Get().CreateFileWriter(*OutPngPath));
-			if (Ar)
+			// The target holds the widget pass in linear space, quantized to 8 bits. Read the raw
+			// bytes, treat them as linear, and encode to sRGB: that is the transfer the target is
+			// missing and the reason colours used to come out darkened. (ReadLinearColorPixels would
+			// decode once more, so read bytes instead.)
+			TArray<FColor> RawPixels;
+			FRenderTarget* RenderTarget = Target->GameThread_GetRenderTargetResource();
+			if (RenderTarget && RenderTarget->ReadPixels(RawPixels))
 			{
-				bSaved = FImageUtils::ExportRenderTarget2DAsPNG(Target, *Ar);
+				TArray<FLinearColor> LinearPixels;
+				LinearPixels.Reserve(RawPixels.Num());
+				for (const FColor& Pixel : RawPixels)
+				{
+					LinearPixels.Emplace(Pixel.R / 255.0f, Pixel.G / 255.0f, Pixel.B / 255.0f, Pixel.A / 255.0f);
+				}
+				TArray<FColor> SrgbPixels;
+				SrgbPixels.SetNumUninitialized(LinearPixels.Num());
+				ConvertFLinearColorsToFColorSRGB(LinearPixels.GetData(), SrgbPixels.GetData(), LinearPixels.Num());
+
+				TArray<uint8, FDefaultAllocator64> Png;
+				const int32 Width = FMath::RoundToInt(DrawSize.X);
+				const int32 Height = FMath::RoundToInt(DrawSize.Y);
+				FImageUtils::PNGCompressImageArray(Width, Height, TArrayView<const FColor>(SrgbPixels), Png);
+				if (Png.Num() > 0)
+				{
+					TUniquePtr<FArchive> Ar(IFileManager::Get().CreateFileWriter(*OutPngPath));
+					if (Ar)
+					{
+						Ar->Serialize(Png.GetData(), Png.Num());
+						bSaved = true;
+					}
+				}
 			}
 		}
 
