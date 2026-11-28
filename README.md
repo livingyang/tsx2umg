@@ -63,7 +63,8 @@ Then discovery, not configuration:
 export UE_ROOT="C:/Program Files/Epic Games/UE_5.7"     # optional, auto-detected if standard
 export TSX2UMG_PROJECT="C:/path/to/Host/Host.uproject"  # optional, nearest .uproject upward otherwise
 bun run bake --assets build/assets.json --report build/bake-report.json
-bun run shot /Game/Generated/UI/WBP_MainMenu --out build/shots/umg.png
+bun run shot /Game/Generated/UI/WBP_MainMenu --out build/shots/umg_main-menu.png
+bun src/cli.ts verify examples/main-menu.umg.tsx --assets build/assets.json   # check → ir → preview → bake → 两张图
 ```
 
 Exit codes follow the report contract: `0` ok, `2` author-fixable, `3` execution failure.
@@ -77,9 +78,11 @@ Exit codes follow the report contract: `0` ok, `2` author-fixable, `3` execution
 
 ## Status
 
-Working today: IR → WBP bake, texture/font import, channel-B screenshot via `FWidgetRenderer`, author-side CLI end to end.
+Working today: TSX → IR → WBP bake, texture/font import (CJK renders correctly), channel-B screenshot via `FWidgetRenderer`, and **dual-render acceptance** — `shot-web` (headless Edge) and `shot` (UMG) both driven by `bun src/cli.ts verify`, with colour matched to within 2/255.
 
-Known gaps: background brush sampled as flat gray in the screenshot path; imported `UFontFace` renders CJK as `BASIC LATIN` boxes (needs a runtime `UFont` + composite fallback); `-Force` fingerprint check not wired yet; channels for 4.27 / 5.0–5.6 / 5.9 not written.
+Known gaps: four layout/metrics parity deltas between the web preview and the baked UMG (vbox child width semantics, ~130px content offset, button tint, font metrics); compression strategy for imported textures; `-Force` fingerprint check; channel for 4.27 / 5.0–5.6 / 5.9.
+
+Pick up from [docs/HANDOFF.md](docs/HANDOFF.md) — it lists exact commands, engine API facts, and the "do not retry" list.
 
 ## License
 
