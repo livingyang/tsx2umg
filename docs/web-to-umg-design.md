@@ -125,11 +125,11 @@ Plugins/TSX2UMG/Source/TSX2UMG/
 
 规矩：每处条件编译必须写成"区间 + 原因 + 对应引擎文件:行号"三行注释，评审只审这一个文件；业务文件里出现任何 `UE_VERSION_*` 都算缺陷。
 
-**排期：5.7 先验收，再逐版本加条件块。** 5.7 通过 golden page 后，才动 5.0 那支（`WidgetTree` 在 `BaseWidgetBlueprint.h`、变量要手工建 `FBPVariableDescription`），然后 4.27，最后 5.9 forward-compat。**未适配的版本必须编译期 `#error` 明确报出**，不允许"编过了但产坏资产"；运行期 report 里也要标 `engine: 5.x.y (unverified)`。
+**排期：5.7 先验收，再逐版本加条件块。** 5.7 通过 golden page 后，再动 G2 那支（`WidgetTree` 在 `BaseWidgetBlueprint.h`、变量要手工建 `FBPVariableDescription`），最后 5.9 forward-compat。**G1（4.27）已于 2026-11-28 适配并通过 `check → bake → shot/shot-web` 闭环**，现为日常开发目标版本。**未适配的版本必须编译期 `#error` 明确报出**，不允许"编过了但产坏资产"；运行期 report 里也要标 `engine: 5.x.y (unverified)`。
 
 | 代 | 版本 | 关键差异（已核实/待核实） |
 |---|---|---|
-| G1 | 4.27 | `WidgetTree` 在 `UWidgetBlueprint` 本体；无 `WidgetVariableNameToGuidMap`；`FSlateBrush::Margin` 类型待确认；编辑器 exe 叫 `UE4Editor-Cmd.exe` |
+| G1 | 4.27（**已适配，2026-11-28 在 4.27.2 上验收**） | `WidgetTree` 已由 `UBaseWidgetBlueprint` 持有（`BaseWidgetBlueprint.h`），与 5.x 同写法；无 `WidgetVariableNameToGuidMap` / `bCanCallInitializedWithoutPlayerContext`；`UImage::GetBrush` / `UTextBlock::GetFont` / `UTexture::GetPlatformData` 均不存在（是公有 UPROPERTY）；无 `ConvertFLinearColorsToFColorSRGB`、`PNGCompressImageArray`、`FAssetCompilingManager`、`BlockOnAnyAsyncBuild`、`FText::AsLocalizable_Advanced`；`UPackage::SavePackage` 仍是 9 参数旧签名；编辑器 exe 叫 `UE4Editor-Cmd.exe` |
 | G2 | 5.0 – 5.6 | `WidgetTree` 搬进 `UnrealEd/BaseWidgetBlueprint.h`（**已在 5.0 核实**）；`WidgetBlueprint.h` 不再持有变量表；`OnVariableAdded` 尚未出现，变量要手工建 `FBPVariableDescription` |
 | G3 | 5.7 – 5.9 | 5.7 起有 `OnVariableAdded(const FName&)` + `WidgetVariableNameToGuidMap`（**已核实**）；5.7+ 要求 `can_call_initialized_without_player_context = true` |
 
@@ -242,17 +242,40 @@ export default (
 
 ### 4.3 标签白名单（= 类型里可用的 JSX 标签）
 
-| 标签 | 目标类 | 标签 | 目标类 |
-|---|---|---|---|
-| `<Canvas>` | `UCanvasPanel` | `<Text>` | `UTextBlock` |
-| `<HBox>` | `UHorizontalBox` | `<RichText>` | `URichTextBlock` |
-| `<VBox>` | `UVerticalBox` | `<Image>` | `UImage` |
-| `<Overlay>` | `UOverlay` | `<Button>` | `UButton` |
-| `<Grid>` | `UGridPanel` | `<CheckBox>` | `UCheckBox` |
-| `<Wrap>` | `UWrapBox` | `<Slider>` | `USlider` |
-| `<SizeBox>` | `USizeBox` | `<Progress>` | `UProgressBar` |
-| `<ScaleBox>` | `UScaleBox` | `<Input>` | `UEditableTextBox` |
-| `<Spacer>` | `USpacer` | `<Scroll>` | `UScrollBox` |
+**标签一律小写**（§10.2.1 实测：大写会被 TS 当成组件引用而绕过 `JSX.IntrinsicElements`）。唯一同源表是 `tools/tsx2umg/src/jsx-runtime.ts` 的 `TAG_TO_TYPE`，C++ 侧 `TSX2UMGBuilder::ResolveWidgetClass` 必须与它逐项对应，缺一个就报 `E_IR_SCHEMA`。
+
+已落地（2026-11-28，`examples/controls-gallery.umg.tsx` 逐项出图验收）：
+
+| 标签 | 目标类 | 子控件 | slot 类型 | 专属 props（`control`） |
+|---|---|---|---|---|
+| `<canvas>` | `UCanvasPanel` | 多 | `CanvasPanelSlot`：`anchors/offsets/alignment/autoSize/z` | — |
+| `<vbox>` `<hbox>` | `UVerticalBox` / `UHorizontalBox` | 多 | Box：`padding/hAlign/vAlign/size/fillWeight` | — |
+| `<overlay>` | `UOverlay` | 多 | Overlay：`padding/hAlign/vAlign` | — |
+| `<grid>` | `UGridPanel` | 多 | Grid：`row/column/layer/rowSpan/columnSpan` + padding/align | — |
+| `<uniformgrid>` | `UUniformGridPanel` | 多 | UniformGrid：`row/column` + align | `slotPadding/minSlotWidth/minSlotHeight` |
+| `<wrap>` | `UWrapBox` | 多 | Wrap：`fill/fillSpanWhenLessThan` + padding/align | `innerPadding` |
+| `<scroll>` | `UScrollBox` | 1 | ScrollBox：`padding/hAlign/vAlign` | `orientation` |
+| `<switcher>` | `UWidgetSwitcher` | 多 | Switcher：`padding/hAlign/vAlign` | `index` |
+| `<sizebox>` | `USizeBox` | 1 | SizeBox：`padding/hAlign/vAlign` | — |
+| `<scalebox>` | `UScaleBox` | 1 | ScaleBox：`padding/hAlign/vAlign` | `stretch/userScale` |
+| `<border>` | `UBorder` | 1 | Border：`padding/hAlign/vAlign` | `padding/hAlign/vAlign`（Border 自身） |
+| `<button>` | `UButton` | 1 | Button：`padding/hAlign/vAlign` | — |
+| `<checkbox>` | `UCheckBox` | 1（标签文本） | CheckBox：`padding/hAlign/vAlign` | `checked` |
+| `<slider>` | `USlider` | — | — | `value/min/max` |
+| `<spinbox>` | `USpinBox` | — | — | `value/min/max` |
+| `<progress>` | `UProgressBar` | — | — | `percent/fillColor` |
+| `<image>` | `UImage` | — | — | `src/drawAs/margin` |
+| `<text>` | `UTextBlock` | — | — | `text/textKey/ns/size/font/typeface/justify` |
+| `<richtext>` | `URichTextBlock` | — | — | `text/size/justify`，**必须给 `font`** |
+| `<spacer>` | `USpacer` | — | — | — |
+
+三条实测得出的硬约束：
+
+1. **`<richtext>` 必须带 `font`**。`URichTextBlock` 没有 Slate 兜底字体：不带字体时每个字符渲染成一个"缺字方块"，而且它不接受 `<red>` 这类内联标记（那需要 `TextStyleSet` DataTable，属 C 档）。
+2. **内容控件只有 1 个 slot**：`button/border/sizebox/scalebox/scroll/checkbox` 都是 `UContentWidget`（`ScrollBox` 也是单 slot），多给一个子控件直接 `E_IR_SCHEMA`。
+3. **slot 字段按父控件校验**：`grid` 只认 `row/column/layer/rowSpan/columnSpan`，`uniformgrid` 不认 `padding`，`wrap` 多认 `fill/fillSpanWhenLessThan`，写错就是 `E_IR_SLOT`（Node 侧 `check.ts` 与 C++ 侧 `ApplySlot` 各报一次，同一套键表）。
+
+未进白名单（C/D 档，理由见 §12.1）：`<input>`（`UEditableTextBox`，焦点/输入法要单测）、`<list>`/`<tile>`/`<tree>`（`EntryWidgetClass` 必须先有子 WBP）、`<combo>`（需要 options 数组）、`<retainer>`/`<blur>`（需要材质）、`NativeWidgetHost`/`Viewport`/`WidgetComponent`（作者层不该出现）。
 
 样式/布局按**归属**分三组，在 TSX 里对应三种 props（编译期分别落到不同对象，这是对齐 UMG 的关键）：
 

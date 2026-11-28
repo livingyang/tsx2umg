@@ -6,9 +6,9 @@
  * authoritative screenshot is still the UMG one (docs §10.4, channel B).
  *
  * The mapping is one-to-one with the IR: canvas slots become absolutely positioned boxes with
- * percentage anchors, box slots become flex items, and only whitelisted widgets exist. Keeping
- * the renderer this dumb is deliberate — anything smarter would start disagreeing with Slate in
- * ways that hide real bake bugs.
+ * percentage anchors, box slots become flex items, grid slots become CSS grid areas, and only
+ * whitelisted widgets exist. Keeping the renderer this dumb is deliberate — anything smarter
+ * would start disagreeing with Slate in ways that hide real bake bugs.
  */
 
 import type { ChildEntry, WidgetNode } from './jsx-runtime.ts';
@@ -42,8 +42,16 @@ function alignValue(value: unknown): string | undefined {
 	if (value === 'center') return 'center';
 	if (value === 'end') return 'flex-end';
 	if (value === 'fill') return 'stretch';
-	if (value === 'start') return 'flex-start';
+	if (value === 'start' || value === 'left' || value === 'top') return 'flex-start';
+	if (value === 'right') return 'flex-end';
+	if (value === 'bottom') return 'flex-end';
 	return undefined;
+}
+
+function paddingCss(slot: Record<string, unknown> | undefined): string | undefined {
+	const padding = slot?.padding as number[] | undefined;
+	if (!padding) return undefined;
+	return `${padding[1]}px ${padding[2]}px ${padding[3]}px ${padding[0]}px`;
 }
 
 function canvasSlotCss(slot: Record<string, unknown> | undefined): string {
@@ -83,9 +91,9 @@ function canvasSlotCss(slot: Record<string, unknown> | undefined): string {
 function boxSlotCss(slot: Record<string, unknown> | undefined): string {
 	if (!slot) return 'flex:0 0 auto';
 	const parts: string[] = [];
-	const padding = slot.padding as number[] | undefined;
-	if (padding) parts.push(`padding:${padding[1]}px ${padding[2]}px ${padding[3]}px ${padding[0]}px`);
-	const align = alignValue(slot.hAlign);
+	const padding = paddingCss(slot);
+	if (padding) parts.push(`padding:${padding}`);
+	const align = alignValue(slot?.hAlign);
 	if (align) parts.push(`align-self:${align}`);
 	if (slot.size === 'fill') {
 		parts.push('flex:1 1 auto');
@@ -93,6 +101,49 @@ function boxSlotCss(slot: Record<string, unknown> | undefined): string {
 	} else {
 		parts.push('flex:0 0 auto');
 	}
+	return parts.join(';');
+}
+
+function overlaySlotCss(slot: Record<string, unknown> | undefined): string {
+	const parts = ['grid-area:1 / 1'];
+	const padding = paddingCss(slot);
+	if (padding) parts.push(`padding:${padding}`);
+	const justify = alignValue(slot?.hAlign);
+	if (justify) parts.push(`justify-self:${justify}`);
+	const align = alignValue(slot?.vAlign);
+	if (align) parts.push(`align-self:${align}`);
+	return parts.join(';');
+}
+
+function gridSlotCss(slot: Record<string, unknown> | undefined): string {
+	const row = (slot?.row as number | undefined) ?? 0;
+	const column = (slot?.column as number | undefined) ?? 0;
+	const rowSpan = (slot?.rowSpan as number | undefined) ?? 1;
+	const columnSpan = (slot?.columnSpan as number | undefined) ?? 1;
+	const parts = [
+		`grid-row:${row + 1} / span ${rowSpan}`,
+		`grid-column:${column + 1} / span ${columnSpan}`,
+		`z-index:${(slot?.layer as number | undefined) ?? 0}`,
+		// Slate lets a cell shrink below its content; CSS grid items default to min-content.
+		'min-width:0',
+		'min-height:0',
+	];
+	const padding = paddingCss(slot);
+	if (padding) parts.push(`padding:${padding}`);
+	const justify = alignValue(slot?.hAlign);
+	if (justify) parts.push(`justify-self:${justify}`);
+	const align = alignValue(slot?.vAlign);
+	if (align) parts.push(`align-self:${align}`);
+	return parts.join(';');
+}
+
+function wrapSlotCss(slot: Record<string, unknown> | undefined): string {
+	const parts: string[] = [];
+	const padding = paddingCss(slot);
+	if (padding) parts.push(`padding:${padding}`);
+	if (slot?.fill === true) parts.push('flex:1 1 auto');
+	const align = alignValue(slot?.hAlign);
+	if (align) parts.push(`align-self:${align}`);
 	return parts.join(';');
 }
 
@@ -106,12 +157,52 @@ function styleCss(widget: WidgetNode): string {
 	return parts.join(';');
 }
 
+/** Column count for the CSS grid approximation of GridPanel / UniformGridPanel. */
+function gridColumns(widget: WidgetNode): number {
+	let columns = 1;
+	(widget.children ?? []).forEach((entry, index) => {
+		const column = (entry.slot?.column as number | undefined) ?? (widget.type === 'UniformGridPanel' ? 0 : index);
+		const span = (entry.slot?.columnSpan as number | undefined) ?? 1;
+		columns = Math.max(columns, column + span);
+	});
+	return columns;
+}
+
+/** Row count for the same approximation; UniformGridPanel derives it from column count + order. */
+function gridRows(widget: WidgetNode): number {
+	let rows = 1;
+	(widget.children ?? []).forEach((entry, index) => {
+		let row = entry.slot?.row as number | undefined;
+		if (row === undefined) {
+			row = widget.type === 'UniformGridPanel' ? Math.floor(index / Math.max(1, gridColumns(widget))) : 0;
+		}
+		const span = (entry.slot?.rowSpan as number | undefined) ?? 1;
+		rows = Math.max(rows, row + span);
+	});
+	return rows;
+}
+
 function renderChildren(widget: WidgetNode): string {
-	return (widget.children ?? []).map((entry) => renderEntry(entry, widget.type)).join('');
+	return (widget.children ?? []).map((entry, index) => renderEntry(entry, widget.type, index)).join('');
 }
 
 function box(size: string, inner: string): string {
 	return `<div style="${size}">${inner}</div>`;
+}
+
+function textInner(text: Record<string, unknown>, widgetStyle: string, fallbackTint: string): string {
+	const content = (text.default as string | undefined) ?? (text.key as string | undefined) ?? '';
+	const size = (text.size as number | undefined) ?? 24;
+	const color = cssColor((text.color as string | undefined) ?? (text.fontColor as string | undefined)) ?? fallbackTint;
+	const justify = (text.justify as string | undefined) ?? 'left';
+	const align = justify === 'center' ? 'center' : justify === 'right' ? 'flex-end' : 'flex-start';
+	// Single quotes inside the inline style attribute: a double quote would terminate the
+	// attribute and silently drop every declaration after it (including font-size).
+	const family = (text.font as string | undefined) ? `'asset-${text.font}', var(--font-family)` : 'var(--font-family)';
+	return box(
+		`width:100%;display:flex;align-items:center;justify-content:${align};font-family:${family};font-size:${size}px;line-height:1.2;color:${color};white-space:pre-wrap;${widgetStyle}`,
+		escapeHtml(String(content)),
+	);
 }
 
 function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
@@ -125,9 +216,79 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 		case 'HorizontalBox':
 			return box(`display:flex;flex-direction:row;width:100%;height:100%;${extra}`, renderChildren(widget));
 		case 'Overlay':
-			return box(`display:grid;width:100%;height:100%;${extra}`, renderChildren(widget));
+			return box(`display:grid;grid-template-columns:1fr;grid-template-rows:1fr;width:100%;height:100%;${extra}`, renderChildren(widget));
 		case 'SizeBox':
 			return box(`width:100%;height:100%;${extra}`, renderChildren(widget));
+		case 'ScaleBox': {
+			const scale = widget.control?.userScale as number | undefined;
+			const transform = scale !== undefined ? `transform:scale(${scale});transform-origin:center;` : '';
+			return box(`width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;${transform}${extra}`, renderChildren(widget));
+		}
+		case 'Border': {
+			const control = widget.control ?? {};
+			const bg = cssColor(widget.style?.color as string | undefined);
+			const asset = widget.brush?.image as string | undefined;
+			const padding = Array.isArray(control.padding)
+				? (control.padding as number[])
+				: typeof control.padding === 'number'
+					? [control.padding, control.padding, control.padding, control.padding]
+					: [0, 0, 0, 0];
+			const justify = control.hAlign === 'center' ? 'center' : control.hAlign === 'right' ? 'flex-end' : 'flex-start';
+			const align = control.vAlign === 'center' ? 'center' : control.vAlign === 'bottom' ? 'flex-end' : 'flex-start';
+			// `data-asset` is the hook assetCss paints: a border with a src gets the texture, a
+			// border without one keeps its flat brush color.
+			const assetAttr = asset ? ` data-asset="${escapeHtml(asset)}"` : '';
+			return `<div${assetAttr} style="display:flex;align-items:${align};justify-content:${justify};width:100%;height:100%;box-sizing:border-box;padding:${padding[1]}px ${padding[2]}px ${padding[3]}px ${padding[0]}px;background-repeat:no-repeat;background-size:100% 100%;background-color:${bg ?? '#FFFFFF22'};${extra}">${renderChildren(widget)}</div>`;
+		}
+		case 'GridPanel': {
+			const columns = gridColumns(widget);
+			const rows = gridRows(widget);
+			return box(
+				`display:grid;grid-template-columns:repeat(${columns}, minmax(0, 1fr));grid-template-rows:repeat(${rows}, minmax(0, 1fr));width:100%;height:100%;${extra}`,
+				renderChildren(widget),
+			);
+		}
+		case 'UniformGridPanel': {
+			const columns = gridColumns(widget);
+			const rows = gridRows(widget);
+			const gap = (widget.control?.slotPadding as number | undefined) ?? 0;
+			// minSlotWidth/minSlotHeight are the panel's own desired-size floor in Slate; using
+			// them as the row floor is what keeps the preview readable when the parent gives the
+			// panel an indefinite height (a VBox child, for instance).
+			const minWidth = (widget.control?.minSlotWidth as number | undefined) ?? 0;
+			const minHeight = (widget.control?.minSlotHeight as number | undefined) ?? 24;
+			return box(
+				`display:grid;grid-template-columns:repeat(${columns}, minmax(${minWidth}px, 1fr));grid-template-rows:repeat(${rows}, minmax(${minHeight}px, 1fr));gap:${gap}px;width:100%;height:100%;${extra}`,
+				renderChildren(widget),
+			);
+		}
+		case 'WrapBox': {
+			const inner = widget.control?.innerPadding as number[] | undefined;
+			const gap = inner ? `${inner[1]}px ${inner[0]}px` : '0';
+			return box(
+				`display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;gap:${gap};width:100%;height:100%;${extra}`,
+				renderChildren(widget),
+			);
+		}
+		case 'ScrollBox': {
+			const row = widget.control?.orientation === 'horizontal';
+			const content = row
+				? `display:flex;flex-direction:row;align-items:flex-start;`
+				: `display:flex;flex-direction:column;align-items:stretch;`;
+			return box(
+				`width:100%;height:100%;overflow:auto;${content}${extra}`,
+				renderChildren(widget),
+			);
+		}
+		case 'WidgetSwitcher': {
+			const active = (widget.control?.index as number | undefined) ?? 0;
+			return box(
+				`position:relative;width:100%;height:100%;${extra}`,
+				(widget.children ?? [])
+					.map((entry, index) => (index === active ? renderEntry(entry, widget.type, index) : ''))
+					.join(''),
+			);
+		}
 		case 'Button': {
 			const bg = cssColor(widget.style?.color as string | undefined) ?? '#3A3A3A';
 			return box(
@@ -135,42 +296,99 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string): string {
 				renderChildren(widget),
 			);
 		}
-		case 'Spacer':
-			return box(`width:100%;min-height:8px;${extra}`, '');
+		case 'CheckBox': {
+			const checked = widget.control?.checked === true;
+			const glyph = checked
+				? '<span style="color:#8fd3ff;font-size:16px;line-height:1;">✓</span>'
+				: '<span style="width:0;height:0;"></span>';
+			return box(
+				`display:flex;flex-direction:row;align-items:center;gap:10px;width:100%;${extra}`,
+				`<div style="width:22px;height:22px;border:2px solid #E6E6E6;border-radius:3px;background:#1B1B20;display:flex;align-items:center;justify-content:center;flex:0 0 auto;">${glyph}</div>${renderChildren(widget)}`,
+			);
+		}
+		case 'Slider': {
+			const control = widget.control ?? {};
+			const min = (control.min as number | undefined) ?? 0;
+			const max = (control.max as number | undefined) ?? 1;
+			const value = (control.value as number | undefined) ?? min;
+			const fraction = max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0;
+			const handle = value.toFixed(2);
+			return `<div data-slider="1" data-value="${handle}" style="position:relative;width:100%;height:26px;display:flex;align-items:center;${extra}">
+				<div style="position:absolute;left:0;right:0;height:6px;background:#3A3A44;border-radius:3px;"></div>
+				<div style="position:absolute;left:0;width:${fraction * 100}%;height:6px;background:#6FB3FF;border-radius:3px;"></div>
+				<div style="position:absolute;left:calc(${fraction * 100}% - 9px);width:18px;height:18px;border-radius:50%;background:#F2F2F5;"></div>
+			</div>`;
+		}
+		case 'SpinBox': {
+			const control = widget.control ?? {};
+			const value = (control.value as number | undefined) ?? 0;
+			return box(
+				`display:flex;flex-direction:row;align-items:center;justify-content:space-between;width:100%;background:#1B1B20;border:1px solid #4A4A55;border-radius:3px;padding:4px 8px;box-sizing:border-box;${extra}`,
+				`<span style="font-size:18px;color:${tint};">${String(value)}</span><span style="display:flex;flex-direction:column;color:#A7A7B4;font-size:12px;line-height:1;">▲▼</span>`,
+			);
+		}
+		case 'ProgressBar': {
+			const percent = Math.max(0, Math.min(1, (widget.control?.percent as number | undefined) ?? 0));
+			const fill = cssColor(widget.control?.fillColor as string | undefined) ?? cssColor(widget.style?.color as string | undefined) ?? '#6FB3FF';
+			return box(
+				`width:100%;height:18px;background:#2A2A33;border-radius:4px;overflow:hidden;${extra}`,
+				`<div style="width:${percent * 100}%;height:100%;background:${fill};"></div>`,
+			);
+		}
 		case 'Image': {
 			const src = (widget.brush?.image as string | undefined) ?? '';
 			const tintColor = cssColor(widget.style?.color as string | undefined);
 			return `<div data-asset="${escapeHtml(src)}" style="width:100%;height:100%;background-repeat:no-repeat;background-size:100% 100%;background-color:${tintColor ?? 'transparent'};${extra}"></div>`;
 		}
-		case 'TextBlock': {
-			const text = widget.text ?? {};
-			const content = (text.default as string | undefined) ?? (text.key as string | undefined) ?? '';
-			const size = (text.size as number | undefined) ?? 24;
-			const color = cssColor((text.color as string | undefined) ?? (widget.style?.color as string | undefined)) ?? tint;
-			const justify = (text.justify as string | undefined) ?? 'left';
-			const align = justify === 'center' ? 'center' : justify === 'right' ? 'flex-end' : 'flex-start';
-			// Single quotes inside the inline style attribute: a double quote would terminate the
-			// attribute and silently drop every declaration after it (including font-size).
-			const family = (text.font as string | undefined)
-				? `'asset-${text.font}', var(--font-family)`
-				: 'var(--font-family)';
-			return box(
-				`width:100%;display:flex;align-items:center;justify-content:${align};font-family:${family};font-size:${size}px;line-height:1.2;color:${color};white-space:pre-wrap;${extra}`,
-				escapeHtml(String(content)),
-			);
-		}
+		case 'TextBlock':
+			return textInner(widget.text ?? {}, extra, tint);
+		case 'RichTextBlock':
+			return textInner(widget.text ?? {}, extra, tint);
+		case 'Spacer':
+			return box(`width:100%;min-height:8px;${extra}`, '');
 		default:
 			return '';
 	}
 }
 
-function renderEntry(entry: ChildEntry, parentType: string | undefined): string {
+function renderEntry(entry: ChildEntry, parentType: string | undefined, index: number): string {
 	const widget = entry.widget;
-	const slotCss = parentType === 'CanvasPanel'
-		? canvasSlotCss(entry.slot)
-		: parentType
-			? boxSlotCss(entry.slot)
-			: 'position:relative;width:100%;height:100%';
+	let slotCss: string;
+	switch (parentType) {
+		case 'CanvasPanel':
+			slotCss = canvasSlotCss(entry.slot);
+			break;
+		case 'Overlay':
+			slotCss = overlaySlotCss(entry.slot);
+			break;
+		case 'GridPanel':
+			slotCss = gridSlotCss({ ...entry.slot, column: (entry.slot?.column as number | undefined) ?? index, row: (entry.slot?.row as number | undefined) ?? 0 });
+			break;
+		case 'UniformGridPanel': {
+			const column = (entry.slot?.column as number | undefined) ?? 0;
+			const row = (entry.slot?.row as number | undefined) ?? 0;
+			slotCss = `grid-row:${row + 1};grid-column:${column + 1};${alignValue(entry.slot?.hAlign) ? `justify-self:${alignValue(entry.slot?.hAlign)};` : ''}${alignValue(entry.slot?.vAlign) ? `align-self:${alignValue(entry.slot?.vAlign)};` : ''}`;
+			break;
+		}
+		case 'WrapBox':
+			slotCss = wrapSlotCss(entry.slot);
+			break;
+		case 'VerticalBox':
+		case 'HorizontalBox':
+			slotCss = boxSlotCss(entry.slot);
+			break;
+		case 'Button':
+		case 'CheckBox':
+		case 'Border':
+		case 'SizeBox':
+		case 'ScaleBox':
+		case 'ScrollBox':
+		case 'WidgetSwitcher':
+			slotCss = `flex:1 1 auto;${paddingCss(entry.slot) ? `padding:${paddingCss(entry.slot)};` : ''}`;
+			break;
+		default:
+			slotCss = 'position:relative;width:100%;height:100%';
+	}
 
 	const widgetStyle = styleCss(widget);
 	return `<div data-widget="${widget.type}" data-name="${escapeHtml(widget.name)}" style="${slotCss}">${renderWidgetInner(widget, widgetStyle)}</div>`;
@@ -194,7 +412,7 @@ function assetCss(assets: AssetMap): string {
 
 export function renderHtml(ir: UmgIr, assets: AssetMap = {}): string {
 	const [width, height] = ir.design;
-	const body = renderEntry({ widget: ir.root }, undefined);
+	const body = renderEntry({ widget: ir.root }, undefined, 0);
 	return `<!doctype html>
 <html lang="zh-CN">
 <head>

@@ -50,6 +50,9 @@ namespace TSX2UMG
 		static bool ApplyBrush(UWidget* Widget, const TSharedPtr<FJsonObject>& BrushObj, const FString& NodePath, FString& OutError);
 
 		static bool ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& TextObj, const FString& NodePath, FString& OutError);
+
+		/** Per-widget scalars (`control`): percent, value/min/max, index, padding, stretch, ... */
+		static bool ApplyControl(UWidget* Widget, const FString& Type, const TSharedPtr<FJsonObject>& ControlObj, const FString& NodePath, FString& OutError);
 	};
 }
 

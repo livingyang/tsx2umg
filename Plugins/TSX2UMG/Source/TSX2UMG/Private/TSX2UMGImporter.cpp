@@ -1,8 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "TSX2UMGImporter.h"
+#include "TSX2UMGCompat.h"
 
-#include "AssetCompilingManager.h"
 #include "AssetImportTask.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/Texture2D.h"
@@ -18,7 +18,6 @@
 #include "Serialization/JsonSerializer.h"
 #include "Dom/JsonObject.h"
 #include "UObject/Package.h"
-#include "UObject/SavePackage.h"
 
 namespace TSX2UMG
 {
@@ -130,10 +129,7 @@ namespace
 		Package->MarkPackageDirty();
 		const FString PackageFileName = FPackageName::LongPackageNameToFilename(
 			ObjectPath, FPackageName::GetAssetPackageExtension());
-		FSavePackageArgs SaveArgs;
-		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-		SaveArgs.SaveFlags = SAVE_NoError;
-		if (!UPackage::SavePackage(Package, Texture, *PackageFileName, SaveArgs))
+		if (!Compat::SavePackageToFile(Package, Texture, PackageFileName))
 		{
 			OutError = FString::Printf(TEXT("E_SAVE: failed to save texture %s"), *ObjectPath);
 			return false;
@@ -141,7 +137,7 @@ namespace
 
 		UE_LOG(LogTemp, Display, TEXT("TSX2UMG: texture %s %dx%d bgra8 uncompressed mips=%d"),
 			*DestinationName, Width, Height,
-			Texture->GetPlatformData() ? Texture->GetPlatformData()->Mips.Num() : -1);
+			Compat::GetTextureMipCount(Texture));
 		return true;
 	}
 
@@ -258,11 +254,11 @@ namespace
 
 	bool BuildAssets(const TArray<FString>& AssetObjectPaths)
 	{
-		// Imported textures compile asynchronously through FAssetCompilingManager. In a commandlet
-		// nobody ticks it, so a texture may still lack platform data when the widget blueprint is
-		// built and Slate samples a flat placeholder — that is why a page fully covered by a texture
-		// came out as 0.5-alpha grey in channel B. Finish compilation here so callers only ever see
-		// built assets.
+		// Imported textures compile asynchronously on some generations. In a commandlet
+		// nobody ticks the compiler, so a texture may still lack platform data when the widget
+		// blueprint is built and Slate samples a flat placeholder — that is why a page fully
+		// covered by a texture came out as 0.5-alpha grey in channel B. Finish compilation here
+		// (Compat is a no-op on generations that compile synchronously, e.g. 4.27).
 		for (const FString& ObjectPath : AssetObjectPaths)
 		{
 			if (UTexture2D* Texture = Cast<UTexture2D>(UEditorAssetLibrary::LoadAsset(ObjectPath)))
@@ -274,7 +270,7 @@ namespace
 				UEditorAssetLibrary::SaveLoadedAsset(Texture, false);
 			}
 		}
-		FAssetCompilingManager::Get().FinishAllCompilation();
+		Compat::FinishAssetCompilation();
 		return true;
 	}
 }

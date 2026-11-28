@@ -1,6 +1,6 @@
 {
   "FileVersion": 3,
-  "EngineAssociation": "5.7",
+  "EngineAssociation": "4.27",
   "Category": "",
   "Description": "Minimal host project for TSX2UMG. No Source, no Content required: the plugin bakes into Content/Generated/UI.",
   "Plugins": [

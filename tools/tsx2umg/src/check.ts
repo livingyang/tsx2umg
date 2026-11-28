@@ -4,7 +4,7 @@
  * here would be an `E_IR_*` error in the bake report.
  */
 
-import type { ChildEntry, WidgetNode } from './jsx-runtime.ts';
+import { CONTROL_SPECS, type ChildEntry, type WidgetNode } from './jsx-runtime.ts';
 import type { UmgIr } from './page.ts';
 
 export interface Issue {
@@ -13,18 +13,59 @@ export interface Issue {
 	message: string;
 }
 
-const CONTAINERS = new Set(['CanvasPanel', 'VerticalBox', 'HorizontalBox', 'Overlay', 'SizeBox', 'Button']);
-const LEAVES = new Set(['Image', 'TextBlock', 'Spacer']);
-const ALL = new Set([...CONTAINERS, ...LEAVES]);
+/** Panels that accept many children. */
+const CONTAINERS = new Set([
+	'CanvasPanel',
+	'VerticalBox',
+	'HorizontalBox',
+	'Overlay',
+	'GridPanel',
+	'UniformGridPanel',
+	'WrapBox',
+	'WidgetSwitcher',
+]);
+
+/** Content widgets: exactly one child. */
+const SINGLE_CONTAINERS = new Set(['SizeBox', 'ScaleBox', 'Border', 'ScrollBox', 'Button', 'CheckBox']);
+
+const LEAVES = new Set(['Image', 'TextBlock', 'RichTextBlock', 'ProgressBar', 'Slider', 'SpinBox', 'Spacer']);
+
+const ALL = new Set([...CONTAINERS, ...SINGLE_CONTAINERS, ...LEAVES]);
 
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const COLOR_RE = /^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/;
 
 const CANVAS_SLOT_KEYS = new Set(['anchors', 'offsets', 'alignment', 'autoSize', 'z']);
-const BOX_SLOT_KEYS = new Set(['padding', 'hAlign', 'vAlign', 'size', 'fillWeight']);
+/** Slots of a vbox / hbox: the only ones that understand the fill rule. */
+const STRETCH_SLOT_KEYS = new Set(['padding', 'hAlign', 'vAlign', 'size', 'fillWeight']);
+const ALIGN_SLOT_KEYS = new Set(['padding', 'hAlign', 'vAlign']);
+const GRID_SLOT_KEYS = new Set(['padding', 'hAlign', 'vAlign', 'row', 'column', 'layer', 'rowSpan', 'columnSpan']);
+const UNIFORM_GRID_SLOT_KEYS = new Set(['hAlign', 'vAlign', 'row', 'column']);
+const WRAP_SLOT_KEYS = new Set(['padding', 'hAlign', 'vAlign', 'fill', 'fillSpanWhenLessThan']);
+
+/** Which slot fields each parent understands. Mirrors the slot classes ApplySlot branches on. */
+const SLOT_KEYS: Record<string, Set<string>> = {
+	VerticalBox: STRETCH_SLOT_KEYS,
+	HorizontalBox: STRETCH_SLOT_KEYS,
+	Overlay: ALIGN_SLOT_KEYS,
+	SizeBox: ALIGN_SLOT_KEYS,
+	ScaleBox: ALIGN_SLOT_KEYS,
+	Border: ALIGN_SLOT_KEYS,
+	ScrollBox: ALIGN_SLOT_KEYS,
+	WidgetSwitcher: ALIGN_SLOT_KEYS,
+	Button: ALIGN_SLOT_KEYS,
+	CheckBox: ALIGN_SLOT_KEYS,
+	GridPanel: GRID_SLOT_KEYS,
+	UniformGridPanel: UNIFORM_GRID_SLOT_KEYS,
+	WrapBox: WRAP_SLOT_KEYS,
+};
 
 function isNumberArray(value: unknown, length: number): boolean {
 	return Array.isArray(value) && value.length === length && value.every((v) => typeof v === 'number' && Number.isFinite(v));
+}
+
+function isInteger(value: unknown): boolean {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
 function checkSlot(entry: ChildEntry, path: string, parentType: string, issues: Issue[]): void {
@@ -54,16 +95,49 @@ function checkSlot(entry: ChildEntry, path: string, parentType: string, issues: 
 	if (!slot) {
 		return;
 	}
+	const keys = SLOT_KEYS[parentType];
+	if (!keys) {
+		issues.push({ code: 'E_IR_SLOT', path, message: `${parentType} takes no panel slot` });
+		return;
+	}
 	for (const key of Object.keys(slot)) {
-		if (!BOX_SLOT_KEYS.has(key)) {
-			issues.push({ code: 'E_IR_SLOT', path, message: `'${key}' is not a box slot field (parent is ${parentType})` });
+		if (!keys.has(key)) {
+			issues.push({ code: 'E_IR_SLOT', path, message: `'${key}' is not a slot field of ${parentType}` });
 		}
 	}
 	if (slot.padding !== undefined && !isNumberArray(slot.padding, 4)) {
 		issues.push({ code: 'E_IR_SCHEMA', path, message: 'slot.padding must be 4 numbers [left, top, right, bottom]' });
 	}
+	for (const key of ['row', 'column', 'layer', 'rowSpan', 'columnSpan']) {
+		if (slot[key] !== undefined && !isInteger(slot[key])) {
+			issues.push({ code: 'E_IR_SCHEMA', path, message: `slot.${key} must be a non-negative integer` });
+		}
+	}
 	if (slot.size === 'fill' && slot.fillWeight !== undefined && typeof slot.fillWeight !== 'number') {
 		issues.push({ code: 'E_IR_SCHEMA', path, message: 'slot.fillWeight must be a number' });
+	}
+	if (slot.fill !== undefined && typeof slot.fill !== 'boolean') {
+		issues.push({ code: 'E_IR_SCHEMA', path, message: 'slot.fill must be a boolean' });
+	}
+	if (slot.fillSpanWhenLessThan !== undefined && typeof slot.fillSpanWhenLessThan !== 'number') {
+		issues.push({ code: 'E_IR_SCHEMA', path, message: 'slot.fillSpanWhenLessThan must be a number' });
+	}
+}
+
+function checkControl(widget: WidgetNode, path: string, issues: Issue[]): void {
+	if (!widget.control) {
+		return;
+	}
+	const spec = CONTROL_SPECS[widget.type];
+	if (!spec) {
+		issues.push({ code: 'E_IR_SCHEMA', path, message: `${widget.type} does not accept a control block` });
+		return;
+	}
+	const allowed = new Set(spec.map(([, key]) => key));
+	for (const key of Object.keys(widget.control)) {
+		if (!allowed.has(key)) {
+			issues.push({ code: 'E_IR_SCHEMA', path, message: `'${key}' is not a ${widget.type} control property` });
+		}
 	}
 }
 
@@ -91,28 +165,30 @@ function checkWidget(widget: WidgetNode, parentType: string | undefined, sibling
 		}
 	}
 
-	if (widget.type === 'TextBlock') {
+	checkControl(widget, path, issues);
+
+	if (widget.type === 'TextBlock' || widget.type === 'RichTextBlock') {
 		const text = widget.text;
 		if (!text || (typeof text.key !== 'string' && typeof text.default !== 'string')) {
 			issues.push({ code: 'E_IR_SCHEMA', path, message: 'text needs text="..." or textKey="..."' });
 		}
 	} else if (widget.text) {
-		issues.push({ code: 'E_IR_SCHEMA', path, message: `'text' is only valid on <text>, got ${widget.type}` });
+		issues.push({ code: 'E_IR_SCHEMA', path, message: `'text' is only valid on <text>/<richtext>, got ${widget.type}` });
 	}
 
 	if (widget.type === 'Image') {
 		const brush = widget.brush;
-		if (brush && typeof brush.image !== 'string') {
+		if (!brush || typeof brush.image !== 'string') {
 			issues.push({ code: 'E_IR_SCHEMA', path, message: 'image brush needs src="<asset name>"' });
 		}
-	} else if (widget.brush) {
-		issues.push({ code: 'E_IR_SCHEMA', path, message: `'brush' is only valid on <image>, got ${widget.type}` });
+	} else if (widget.brush && widget.type !== 'Border') {
+		issues.push({ code: 'E_IR_SCHEMA', path, message: `'brush' is only valid on <image>/<border>, got ${widget.type}` });
 	}
 
-	if (widget.type === 'Button' && widget.children && widget.children.length > 1) {
-		issues.push({ code: 'E_IR_SCHEMA', path, message: `button accepts at most 1 child, got ${widget.children.length}` });
+	if (SINGLE_CONTAINERS.has(widget.type) && widget.children && widget.children.length > 1) {
+		issues.push({ code: 'E_IR_SCHEMA', path, message: `${widget.type} accepts at most 1 child, got ${widget.children.length}` });
 	}
-	if (widget.children && !CONTAINERS.has(widget.type)) {
+	if (widget.children && !CONTAINERS.has(widget.type) && !SINGLE_CONTAINERS.has(widget.type)) {
 		issues.push({ code: 'E_IR_SCHEMA', path, message: `${widget.type} cannot have children` });
 	}
 
@@ -140,7 +216,7 @@ export function checkIr(ir: UmgIr): Issue[] {
 		issues.push({ code: 'E_IR_SCHEMA', path: '$', message: 'design must be [width, height] with positive numbers' });
 	}
 	checkWidget(ir.root, undefined, new Set(), issues, '$/root');
-	if (ir.root && !CONTAINERS.has(ir.root.type)) {
+	if (ir.root && !CONTAINERS.has(ir.root.type) && !SINGLE_CONTAINERS.has(ir.root.type)) {
 		issues.push({ code: 'E_IR_SCHEMA', path: '$/root', message: 'root must be a container' });
 	}
 	const seenKeys = new Set<string>();

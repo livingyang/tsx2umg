@@ -14,14 +14,14 @@
 
 | 项 | 值 |
 |---|---|
-| 仓库 | `C:\developer\ue5\tsx2umg`，remote `origin` = https://github.com/livingyang/tsx2umg（**public**，main 已推送含 tag） |
-| 旧仓库 | `C:\developer\ue5\puerts-web`（private remote `livingyang/puerts-web`，tag `v0.1.0`/`v0.2.0`，5 条提交未 push） |
-| 引擎 | `C:\Program Files\Epic Games\UE_5.7`（本机另有 5.0 / 5.8，无 4.27 / 5.9） |
-| 工具链 | Bun 1.3.14、Node 22、TypeScript 5.9.3 |
+| 仓库 | 当前工作副本 `C:\Developer\github\tsx2umg`（remote `origin` = https://github.com/livingyang/tsx2umg，**public**，main 已推送含 tag） |
+| 引擎 | **`C:\Program Files\Epic Games\UE_4.27`（4.27.2，已验收）**；本机另有 `UE_5.5` / `UE_5.7` |
+| 编译器 | 仅 VS2022（MSVC 14.36 / 14.38 / **14.43**，无 VS2019 / 14.29）。4.27 用 14.43 编过，只有一条 "newer than Visual Studio 2019" 的警告，无需装 14.29 |
+| 工具链 | Bun 1.4.0、Node 22、TypeScript 5.9.3 |
 | Shell | **PowerShell 7（pwsh）**，本机 Bash 不可用 |
 | 插件性质 | 纯 C++、`Type: Editor` 模块；不引 Python、不依赖第三方插件（`mem://preference/p1_AQKSQnCcThY`） |
 
-Host 工程是 Blueprint-only 空工程（`EngineAssociation "5.7"`），只为了让插件有地方挂载；`Host/Plugins/TSX2UMG` 是指向仓库 `Plugins/TSX2UMG` 的 junction（已 gitignore，用 `scripts/link-host.ps1` 重建）。
+Host 工程是 Blueprint-only 空工程（`EngineAssociation "4.27"`），只为了让插件有地方挂载；`Host/Plugins/TSX2UMG` 是指向仓库 `Plugins/TSX2UMG` 的 junction（已 gitignore，用 `scripts/link-host.ps1` 重建）。
 
 ---
 
@@ -39,9 +39,10 @@ Plugins/TSX2UMG/Source/TSX2UMG/
 tools/tsx2umg/                    Bun workspace（作者侧全部工具）
   src/{load,jsx-runtime,page,check,preview,serve,unreal,shot-web,cli}.ts
            load.ts 负责 TSX import + 类型检查，编译期白名单在 jsx-runtime.ts 的 JSX 类型里
-  test/{ir,check,preview}.test.ts            12 个用例
+  test/{ir,check,preview,controls}.test.ts    17 个用例
   test/fixtures/main-menu.ir.json            golden IR（CI 逐字节比对）
-  examples/{main-menu,bgtest,redtest}.umg.tsx
+  examples/{main-menu,controls-gallery,bgtest,redtest}.umg.tsx
+           controls-gallery.umg.tsx = 全控件验收页（20 种控件一页出图）
 Host/Host.uproject               空宿主工程
 docs/                            设计文档 / 竞品调研 / 提取计划 / 本文件
 scripts/{link-host.ps1,link-host.sh,make-fixtures.ps1}
@@ -53,9 +54,10 @@ build/                           全部产物（gitignore）
 ## 4. 命令速查
 
 ```powershell
-$env:UE_ROOT="C:\Program Files\Epic Games\UE_5.7"
-$env:TSX2UMG_PROJECT="C:\developer\ue5\tsx2umg\Host\Host.uproject"
-cd C:\developer\ue5\tsx2umg\tools\tsx2umg
+$env:UE_ROOT="C:\Program Files\Epic Games\UE_4.27"
+$env:TSX2UMG_ENGINE="4.27"          # 否则 discover 会挑较新的 5.5/5.7
+$env:TSX2UMG_PROJECT="C:\Developer\github\tsx2umg\Host\Host.uproject"
+cd C:\Developer\github\tsx2umg\tools\tsx2umg
 
 bun src/cli.ts check   examples/main-menu.umg.tsx
 bun src/cli.ts preview examples/main-menu.umg.tsx --assets build/assets.json
@@ -67,11 +69,15 @@ bun src/cli.ts verify  examples/main-menu.umg.tsx --assets build/assets.json   #
 bun test; bun x tsc --noEmit
 ```
 
-插件编译（增量约 9s）：
+`UE_ROOT` 必须指到具体版本（4.27 / 5.5 / 5.7 都在本机），`TSX2UMG_ENGINE` 只是双保险：不含它时 `findEngine()` 按版本号倒序取第一个，会挑中 5.7。
+
+首次跑序列要先 `pwsh scripts/link-host.ps1`（建 junction）和 `pwsh scripts/make-fixtures.ps1`（生成 `build/art/bg.png`、`title.ttf`、`build/assets.json`）；两者产物都在 gitignore 内，换机器要重做。
+
+插件编译（4.27，增量约 8s）：
 
 ```powershell
-& "C:\Program Files\Epic Games\UE_5.7\Engine\Build\BatchFiles\Build.bat" HostEditor Win64 Development `
-  -Project="C:\developer\ue5\tsx2umg\Host\Host.uproject" -WaitMutex
+& "C:\Program Files\Epic Games\UE_4.27\Engine\Build\BatchFiles\Build.bat" HostEditor Win64 Development `
+  -Project="C:\Developer\github\tsx2umg\Host\Host.uproject" -WaitMutex
 ```
 
 日志：`build/bake.log`、`build/shot.log`；引擎日志 `Host/Saved/Logs/Host.log`（带 `-log` 时 stdout 几乎为空，必须读这个文件）。
@@ -87,8 +93,10 @@ bun test; bun x tsc --noEmit
 5. **通道 A 接入 CLI**：`shot-web` 成为一等命令，`verify` 同时产出 `web_*.png` 与 `umg_*.png`。
 6. **颜色空间**：shot 改为"读原始字节 → 当线性值 → sRGB 编码"，`bUseGammaCorrection` 保持 false。同点位与 web 误差 ≤2/255。
 7. **预览侧字体 bug**：inline style 里的双引号截断属性导致 `font-size` 丢失（标题按 16px 渲染），已改单引号。
+8. **4.27（G1）闭环已跑通**（2026-11-28，引擎 4.27.2 + MSVC 14.43）：插件编译 8s，`check` → `bake`（8 widgets / 2 vars / 2 assets）→ `shot` + `shot-web` 两张图均正常出图，`verify` 退出码 0；重跑 `bake` 显示 `assets=0/2`（两张均为 reimported，幂等性成立）。4.27 的差异全部收敛在 `TSX2UMGCompat.cpp`，`Builder` / `Importer` / `Shot` 零 `#if`（CI 守卫仍通过）。
+9. **控件白名单扩到 20 种并全量出图**（2026-11-28）：`examples/controls-gallery.umg.tsx` 一页实例化全部标签（canvas/vbox/hbox/overlay/grid/uniformgrid/wrap/scroll/switcher/sizebox/scalebox/border/button/checkbox/slider/spinbox/progress/image/text/richtext/spacer），4.27 下 `verify` 产出 `bake 119 widgets / 7 vars`，`build/shots/{web,umg}_controls-gallery.png` 两张图控件全部可见。配套：`check.ts` 按父控件校验 slot 键、按控件校验 `control` 键；`ApplySlot` 扩到 Grid/UniformGrid/Wrap/Scroll/Switcher/Border/SizeBox/ScaleBox slot；`ApplyControl` 承接 percent/value/min/max/index/stretch/orientation/padding；`controls.test.ts` 新增 5 个用例（含"全部类型都出现""非法 control 键""非法 slot 字段"）。**`<richtext>` 必须显式给 `font`**（URichTextBlock 无 Slate 兜底字体，缺字体时每字符渲染成一个缺字方块）。
 
-当前最佳产物：`build/shots/web_main-menu.png`、`build/shots/umg_main-menu.png`。
+当前最佳产物：`build/shots/{web,umg}_controls-gallery.png`（20 种控件一页比对）与 `build/shots/{web,umg}_main-menu.png`（4.27 产出；layout parity 差异见 §6）。
 
 ---
 
@@ -98,6 +106,8 @@ bun test; bun x tsc --noEmit
 2. **UMG 内容整体左偏**：`MenuBox` 内容中心落在 x≈830，设计点 960。怀疑 `ApplyCanvasSlot` 的 anchors/offsets → size 换算与 `bAutoSize` 组合处。
 3. **按钮底色偏暗**：UMG `28,77,163` vs web `46,108,222`（后者就是 `#2D6CDF`）。tint 叠加了默认 button 刷子，不是纯色填充。
 4. **字体度量差异**：同 TTF 同 `size:72`，标题宽 web 340 / umg 455。验收基准应是"外框尺寸与断行点"，不是整图 diff。
+5. **GridPanel / UniformGridPanel 子项按内容定尺寸**：`minSlotWidth/minSlotHeight` 在 4.27 下没有把 cell 撑到标称尺寸（画廊里色块落成 ~40×40 的"内容大小"，不是 40×28 的槽位），GridPanel 的 cell 也会塌到内容大小。预览侧现在按 `minSlotHeight` 设行下限，所以两边对不上；根治要改 `ApplyControl` 里对 `SetMinDesiredSlotWidth/Height` 的用法，或给这两个 panel 补 slot 尺寸覆盖。
+6. **ScrollBox 内容超高时会被裁切**（`ClipToBounds` 生效，Row 6 被切半行），web 侧则继续溢出。验收页已把行数降到卡片装得下的量；若要做"可滚动内容"的 parity，需要给 ScrollBox 引入显式高度来源（SizeBox 覆盖高度或 canvas slot）。
 
 **待用户拍板**
 
@@ -107,7 +117,7 @@ bun test; bun x tsc --noEmit
 **已知未做**
 
 - 字体子集化（现在整字体导入；换成 Noto Sans SC 这类 CJK 会有 10MB+ 资产）；OFL 许可文本尚未随仓库。
-- 4.27 / 5.0–5.6 / 5.9 的兼容通道未写；`-Force` 指纹跳过逻辑未接。
+- **5.0–5.6（G2）与 5.9 未适配**：G2 仍在 Compat 里 `#error`；4.27（G1）已适配并验收。
 - 消费侧未接：`puerts-web` 还没改成 submodule 消费该插件，两仓文档未去重。
 - 软著材料（源码清单 + 50 行/页 PDF 生成脚本）未开始（用户已明确让位给功能开发）。
 
@@ -117,6 +127,8 @@ bun test; bun x tsc --noEmit
 
 **已核实可复用**
 
+- 4.27 也有 `Misc/EngineVersionComparison.h`（`UE_VERSION_OLDER_THAN` 可用），所以 G1 分支不需要自造版本宏。
+- 4.27/5.x 同形可直接用：`UCanvasPanelSlot::SetLayout`、`WidgetTree::ConstructWidget`、`FWidgetRenderer`（ctor / `SetIsPrepassNeeded` / `DrawWidget(SlateWidget, Size)`）、`SConstraintCanvas`、`UUserWidget::SetDesiredSizeInViewport`、`IImageWrapper::GetRaw(..., TArray64<uint8>&)`、`UTexture::Source.Init(TSF_BGRA8)`、`FinishCachePlatformData`、`TC_EditorIcon`、`UFontFace::InitializeFromBulkData/CacheSubFaces`、`FTypefaceEntry/FFontData`、`MarkBlueprintAsStructurallyModified`、`AssetRegistryModule::AssetCreated`、`EditorScriptingUtilities`（4.27 是引擎内置插件 `Engine/Plugins/Editor/...`）。
 - `UTexture2D::GetSizeX()` 读 `PrivatePlatformData->SizeX`（`Texture2D.cpp:349`），加载早期可能是占位 32，与 `GetPlatformData()->SizeX` 不一致。
 - `FTexturePlatformData` 5.7 无 `NumSlices` 字段，用 `SetNumSlices()`。
 - `UTextureFactory` 没有 `MaxTextureSize`（`UTexture::MaxTextureSize` 默认 0 = 无限）。
@@ -125,6 +137,19 @@ bun test; bun x tsc --noEmit
 - `UFont::FontCacheType = Runtime` 才适合 CJK；`FTypefaceEntry("Regular")` 后挂 `FFontData(Face)`。
 - `FWidgetRenderer(false)` 的目标是线性，`ReadPixels` 拿字节后需 `ConvertFLinearColorsToFColorSRGB` 编码；`ReadLinearColorPixels` 会多解码一次，别用。
 - `PNGCompressImageArray` 要 `TArray<uint8, FDefaultAllocator64>` + `TArrayView<const FColor>`。
+
+**4.27 特有（都已经在 Compat 里分支掉了，业务文件不要碰）**
+
+- `UImage::GetBrush()` / `UTextBlock::GetFont()` 不存在：4.27 是公有 UPROPERTY `Brush` / `Font`（`Image.h` / `TextBlock.h`）。
+- `UTexture::GetPlatformData()` 不存在：4.27 是公有成员 `UTexture2D::PlatformData`（`Texture2D.h:83`）。
+- `ConvertFLinearColorsToFColorSRGB` 不存在（5.x 色彩管理）：Compat 用 256 项 sRGB 转移表自己编码，输入本来就只有 8 bit。
+- `FImageUtils::PNGCompressImageArray` 不存在：4.27 只有 `FImageUtils::CompressImageArray(int32,int32,const TArray<FColor>&,TArray<uint8>&)`，内部会做 BGRA→RGBA。
+- `FAssetCompilingManager`（5.x 的异步资产编译管理器）在 4.27 不存在；`UTexture::BlockOnAnyAsyncBuild()` 也不存在（4.27 `UpdateResource` 是阻塞的）。
+- `FText::AsLocalizable_Advanced` 不存在：用 `FText::ChangeKey(Namespace, Key, FromString(Source))`，产出等价（`Text.cpp` 里就是 `FText(Source, Namespace, Key, 0)`）。
+- `UPackage::SavePackage` 只有 9 参数旧签名（`FSavePackageArgs` 是 5.0 起）。
+- `TargetRules.IncludeOrderVersion` / `EngineIncludeOrderVersion` 不存在 → `Host*.Target.cs` 里已删（Host 无自有 C++，无影响）。
+- 编辑器可执行文件叫 `UE4Editor-Cmd.exe`（CLI 的 `editorExe()` 已同时认 `UnrealEditor-Cmd` 与 `UE4Editor-Cmd`）。
+- 4.27 生成的 `.uasset` 与 5.x 互不兼容：换版本必须全量重烘（`Host/Content` 不进库，代价只是重跑）。
 
 **试过、做不通、别再试**
 
@@ -161,3 +186,4 @@ bun test; bun x tsc --noEmit
 - CI（`.github/workflows/ci.yml`）在每次 push 跑三件事：`tsc` 零错误、`bun test` 全绿、**IR 与 `tools/tsx2umg/test/fixtures/main-menu.ir.json` 逐字节相同**（这条是真正锁 schema 的，旧的 `git diff` 写法比对的是 gitignore 掉的 `build/`，永远不会失败）。插件源码另有一步"只有 `TSX2UMGCompat.cpp` 允许出现 `UE_VERSION_` 宏"的守卫。
 - `build/` 下产物不入库；需要复盘时按 §4 命令重跑，`verify` 一次复现两张图。
 - 本地无备份需求时可 `git bundle create tsx2umg-<date>.bundle --all` 生成单文件快照；如果后续要私有化，`gh repo edit --visibility private` 即可。
+

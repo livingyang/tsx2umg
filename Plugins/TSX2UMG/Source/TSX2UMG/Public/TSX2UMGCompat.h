@@ -15,6 +15,8 @@
 #include "CoreMinimal.h"
 #include "Layout/Margin.h"
 #include "Widgets/Layout/Anchors.h"
+#include "Styling/SlateBrush.h"
+#include "Fonts/SlateFontInfo.h"
 
 class UWidget;
 class UWidgetBlueprint;
@@ -23,6 +25,10 @@ class UPanelSlot;
 class UCanvasPanelSlot;
 class UObject;
 class UClass;
+class UImage;
+class UTextBlock;
+class UTexture2D;
+class UPackage;
 
 namespace TSX2UMG
 {
@@ -64,6 +70,15 @@ namespace TSX2UMG
 		/** 0 = Auto, 1 = Fill. FillWeight only matters for Fill. */
 		void ApplyBoxSize(UPanelSlot* Slot, int32 SizeRule, float FillWeight);
 
+		/** GridPanel cell placement (UGridSlot). */
+		void ApplyGridCell(UPanelSlot* Slot, int32 Row, int32 Column, int32 Layer, int32 RowSpan, int32 ColumnSpan);
+
+		/** UniformGridPanel cell placement (UUniformGridSlot). */
+		void ApplyUniformGridCell(UPanelSlot* Slot, int32 Row, int32 Column);
+
+		/** WrapBox per-child wrapping (UWrapBoxSlot). */
+		void ApplyWrapFill(UPanelSlot* Slot, bool bFillEmptySpace, float FillSpanWhenLessThan);
+
 		/** Marks the widget as a blueprint variable so外部 can access it by name. */
 		void MarkWidgetVariable(UWidgetBlueprint* Blueprint, UWidget* Widget);
 
@@ -73,10 +88,46 @@ namespace TSX2UMG
 		/** Saves the package that owns the asset. */
 		bool SaveAsset(UObject* Asset, FString& OutError);
 
+		/**
+		 * Writes a package to disk. Isolated because UPackage::SavePackage has two signatures across
+		 * generations (5.0 switched to FSavePackageArgs).
+		 */
+		bool SavePackageToFile(UPackage* Package, UObject* Asset, const FString& FileName);
+
 		/** Builds a localizable FText with a runtime namespace/key (NSLOCTEXT needs literals). */
 		FText MakeLocalizableText(const FString& Namespace, const FString& Key, const FString& Source);
 
 		/** Deletes an existing asset by object path ("/Game/.../WBP_X"). Missing asset is not an error. */
 		bool DeleteAssetIfExists(const FString& ObjectPath, FString& OutError);
+
+		// --- widget property access ---------------------------------------------
+		// 4.27 exposes UImage::Brush / UTextBlock::Font as public UPROPERTYs; 5.x made them
+		// private behind GetBrush()/GetFont(). Business code must not care which.
+
+		FSlateBrush GetImageBrush(UImage* Image);
+		void SetImageBrush(UImage* Image, const FSlateBrush& Brush);
+		FSlateFontInfo GetTextFont(UTextBlock* Text);
+
+		// --- textures ------------------------------------------------------------
+
+		/** Number of mips in the built platform data, or INDEX_NONE when there is none. */
+		int32 GetTextureMipCount(UTexture2D* Texture);
+
+		/** True when the reported size disagrees with the first mip (placeholder device resource). */
+		bool TextureNeedsResourceRebuild(UTexture2D* Texture);
+
+		/** Releases, rebuilds and waits for the device resource of a texture. */
+		void RebuildTextureResource(UTexture2D* Texture);
+
+		/** Drains asynchronous asset compilation. No-op on generations without the manager. */
+		void FinishAssetCompilation();
+
+		// --- screenshot readback -------------------------------------------------
+
+		/**
+		 * Takes 8-bit pixels as read back from a linear render target and writes PNG bytes,
+		 * doing the linear -> sRGB transfer the render target itself does not apply.
+		 */
+		void EncodeLinearPixelsToPNG(const TArray<FColor>& InLinearPixels, int32 Width, int32 Height, TArray<uint8>& OutPng);
 	}
 }

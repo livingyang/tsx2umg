@@ -7,10 +7,12 @@
 
 #include "Misc/EngineVersionComparison.h"
 
-#if UE_VERSION_OLDER_THAN(5, 0, 0)
-	#error "TSX2UMG: G1 (4.27) is not adapted yet. Bake on 5.0+ first, then port WidgetTree/variable APIs here."
-#elif UE_VERSION_OLDER_THAN(5, 7, 0)
-	#error "TSX2UMG: G2 (5.0-5.6) is not adapted yet. See docs/web-to-umg-design.md §3.3 before enabling."
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+	// G1 (4.27) is adapted. See the UE_VERSION_OLDER_THAN(5,0,0) branches below; nothing between
+	// 5.0 and 5.6 has been verified yet, so that generation still refuses to compile.
+	#if !UE_VERSION_OLDER_THAN(5, 0, 0)
+		#error "TSX2UMG: G2 (5.0-5.6) is not adapted yet. See docs/web-to-umg-design.md §3.3 before enabling."
+	#endif
 #endif
 
 #include "Engine/Blueprint.h"
@@ -30,6 +32,14 @@
 #include "Components/OverlaySlot.h"
 #include "Components/ButtonSlot.h"
 #include "Components/PanelSlot.h"
+#include "Components/BorderSlot.h"
+#include "Components/GridSlot.h"
+#include "Components/UniformGridSlot.h"
+#include "Components/WrapBoxSlot.h"
+#include "Components/ScrollBoxSlot.h"
+#include "Components/WidgetSwitcherSlot.h"
+#include "Components/SizeBoxSlot.h"
+#include "Components/ScaleBoxSlot.h"
 
 #include "AssetToolsModule.h"
 #include "IAssetTools.h"
@@ -38,6 +48,21 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "EditorAssetLibrary.h"
 #include "Misc/PackageName.h"
+
+#include "Components/Image.h"
+#include "Components/TextBlock.h"
+#include "Engine/Texture2D.h"
+#include "TextureResource.h"
+#include "ImageUtils.h"
+#include "UObject/Package.h"
+
+#if !UE_VERSION_OLDER_THAN(5, 0, 0)
+	// AssetCompilingManager.h first shipped after 4.27 (Runtime/Engine/Public/AssetCompilingManager.h);
+	// G1 has no asynchronous texture compilation to drain.
+	#include "AssetCompilingManager.h"
+	// UObject/SavePackage.h (and FSavePackageArgs) is the 5.0+ form of UPackage::SavePackage.
+	#include "UObject/SavePackage.h"
+#endif
 
 namespace TSX2UMG
 {
@@ -55,29 +80,48 @@ namespace Compat
 
 	bool IsVersionAdapted()
 	{
-#if UE_VERSION_OLDER_THAN(5, 7, 0)
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		// G1 (4.27) — adapted 2026-11-28 (bake + shot verified on 4.27.2).
+		return true;
+#elif UE_VERSION_OLDER_THAN(5, 7, 0)
+		// G2 (5.0-5.6) — WidgetTree moved to UBaseWidgetBlueprint and variables must be created
+		// by hand; not done yet.
 		return false;
 #else
+		// G3 (5.7+) — the generation this pipeline was originally built on.
 		return true;
 #endif
 	}
 
 	FString GetVersionTag()
 	{
-		return FString::Printf(TEXT("%d.%d (adapted)"), ENGINE_MAJOR_VERSION, ENGINE_MINOR_VERSION);
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		const TCHAR* Generation = TEXT("G1");
+#elif UE_VERSION_OLDER_THAN(5, 7, 0)
+		const TCHAR* Generation = TEXT("G2-unadapted");
+#else
+		const TCHAR* Generation = TEXT("G3");
+#endif
+		return FString::Printf(TEXT("%d.%d (%s, adapted)"), ENGINE_MAJOR_VERSION, ENGINE_MINOR_VERSION, Generation);
 	}
 
 	FText MakeLocalizableText(const FString& Namespace, const FString& Key, const FString& Source)
 	{
-		// Text.h:535 — AsLocalizable_Advanced(FTextKey Namespace, FTextKey Key, const TCHAR* String)
-		// is the only supported way to build a localizable FText from runtime strings
-		// (NSLOCTEXT itself requires literals). Gather is handled because the text ends up
-		// on a UTextBlock property.
 		if (Namespace.IsEmpty() || Key.IsEmpty())
 		{
 			return FText::FromString(Source);
 		}
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		// Text.h in 4.27 has no AsLocalizable_Advanced yet; ChangeKey builds the same named text
+		// (FText::ChangeKey => FText(Source, Namespace, Key, 0), see Core/Private/Internationalization/Text.cpp).
+		return FText::ChangeKey(FTextKey(Namespace), FTextKey(Key), FText::FromString(Source));
+#else
+		// Text.h:535 — AsLocalizable_Advanced(FTextKey Namespace, FTextKey Key, const TCHAR* String)
+		// is the only supported way to build a localizable FText from runtime strings
+		// (NSLOCTEXT itself requires literals). Gather is handled because the text ends up
+		// on a UTextBlock property.
 		return FText::AsLocalizable_Advanced(FTextKey(Namespace), FTextKey(Key), *Source);
+#endif
 	}
 
 	bool DeleteAssetIfExists(const FString& ObjectPath, FString& OutError)
@@ -120,7 +164,7 @@ namespace Compat
 		}
 
 #if UE_VERSION_OLDER_THAN(5, 7, 0)
-		// unreachable (guarded by #error above)
+		// 4.27-5.6 have no bCanCallInitializedWithoutPlayerContext (WidgetBlueprint.h).
 #else
 		// 5.7 requires this for UMG Widget Preview (WidgetBlueprint.h bCanCallInitializedWithoutPlayerContext).
 		Blueprint->bCanCallInitializedWithoutPlayerContext = true;
@@ -185,46 +229,113 @@ namespace Compat
 		Slot->SetZOrder(ZOrder);
 	}
 
+	namespace
+	{
+		/**
+		 * Slot padding/alignment setters are spelled identically on every UMG slot class but live
+		 * on unrelated types, so C++ cannot express "all slots that support it" as one interface.
+		 * One template + one list per property keeps that knowledge in a single place: adding a
+		 * container is one line, not one branch.
+		 */
+		template <typename TSlotClass>
+		bool SetSlotPadding(UPanelSlot* Slot, const FMargin& InPadding)
+		{
+			if (TSlotClass* Typed = Cast<TSlotClass>(Slot))
+			{
+				Typed->SetPadding(InPadding);
+				return true;
+			}
+			return false;
+		}
+
+		template <typename TSlotClass>
+		bool SetSlotAlign(UPanelSlot* Slot, EHorizontalAlignment HAlign, EVerticalAlignment VAlign)
+		{
+			if (TSlotClass* Typed = Cast<TSlotClass>(Slot))
+			{
+				Typed->SetHorizontalAlignment(HAlign);
+				Typed->SetVerticalAlignment(VAlign);
+				return true;
+			}
+			return false;
+		}
+	}
+
 	void ApplyPadding(UPanelSlot* Slot, const FMargin& InPadding)
 	{
-		if (UOverlaySlot* OverlaySlot = Cast<UOverlaySlot>(Slot))
+		if (!Slot)
 		{
-			OverlaySlot->SetPadding(InPadding);
+			return;
 		}
-		else if (UVerticalBoxSlot* VBoxSlot = Cast<UVerticalBoxSlot>(Slot))
-		{
-			VBoxSlot->SetPadding(InPadding);
-		}
-		else if (UHorizontalBoxSlot* HBoxSlot = Cast<UHorizontalBoxSlot>(Slot))
-		{
-			HBoxSlot->SetPadding(InPadding);
-		}
-		else if (UButtonSlot* ButtonSlot = Cast<UButtonSlot>(Slot))
-		{
-			ButtonSlot->SetPadding(InPadding);
-		}
+		if (SetSlotPadding<UOverlaySlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<UVerticalBoxSlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<UHorizontalBoxSlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<UButtonSlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<UBorderSlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<UGridSlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<UWrapBoxSlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<UScrollBoxSlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<UWidgetSwitcherSlot>(Slot, InPadding)) return;
+		if (SetSlotPadding<USizeBoxSlot>(Slot, InPadding)) return;
+		SetSlotPadding<UScaleBoxSlot>(Slot, InPadding);
 	}
 
 	void ApplyBoxAlign(UPanelSlot* Slot, uint8 HAlignValue, uint8 VAlignValue)
 	{
+		if (!Slot)
+		{
+			return;
+		}
 		const EHorizontalAlignment HAlignType = static_cast<EHorizontalAlignment>(HAlignValue);
 		const EVerticalAlignment VAlignType = static_cast<EVerticalAlignment>(VAlignValue);
 
-		if (UVerticalBoxSlot* VBoxSlot = Cast<UVerticalBoxSlot>(Slot))
+		if (SetSlotAlign<UVerticalBoxSlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<UHorizontalBoxSlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<UOverlaySlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<UBorderSlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<UGridSlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<UUniformGridSlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<UWrapBoxSlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<UScrollBoxSlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<UWidgetSwitcherSlot>(Slot, HAlignType, VAlignType)) return;
+		if (SetSlotAlign<USizeBoxSlot>(Slot, HAlignType, VAlignType)) return;
+		SetSlotAlign<UScaleBoxSlot>(Slot, HAlignType, VAlignType);
+	}
+
+	void ApplyGridCell(UPanelSlot* Slot, int32 Row, int32 Column, int32 Layer, int32 RowSpan, int32 ColumnSpan)
+	{
+		UGridSlot* GridSlot = Cast<UGridSlot>(Slot);
+		if (!GridSlot)
 		{
-			VBoxSlot->SetHorizontalAlignment(HAlignType);
-			VBoxSlot->SetVerticalAlignment(VAlignType);
+			return;
 		}
-		else if (UHorizontalBoxSlot* HBoxSlot = Cast<UHorizontalBoxSlot>(Slot))
+		GridSlot->SetRow(Row);
+		GridSlot->SetColumn(Column);
+		GridSlot->SetLayer(Layer);
+		GridSlot->SetRowSpan(RowSpan);
+		GridSlot->SetColumnSpan(ColumnSpan);
+	}
+
+	void ApplyUniformGridCell(UPanelSlot* Slot, int32 Row, int32 Column)
+	{
+		UUniformGridSlot* UniformSlot = Cast<UUniformGridSlot>(Slot);
+		if (!UniformSlot)
 		{
-			HBoxSlot->SetHorizontalAlignment(HAlignType);
-			HBoxSlot->SetVerticalAlignment(VAlignType);
+			return;
 		}
-		else if (UOverlaySlot* OverlaySlot = Cast<UOverlaySlot>(Slot))
+		UniformSlot->SetRow(Row);
+		UniformSlot->SetColumn(Column);
+	}
+
+	void ApplyWrapFill(UPanelSlot* Slot, bool bFillEmptySpace, float FillSpanWhenLessThan)
+	{
+		UWrapBoxSlot* WrapSlot = Cast<UWrapBoxSlot>(Slot);
+		if (!WrapSlot)
 		{
-			OverlaySlot->SetHorizontalAlignment(HAlignType);
-			OverlaySlot->SetVerticalAlignment(VAlignType);
+			return;
 		}
+		WrapSlot->SetFillEmptySpace(bFillEmptySpace);
+		WrapSlot->SetFillSpanWhenLessThan(FillSpanWhenLessThan);
 	}
 
 	void ApplyBoxSize(UPanelSlot* Slot, int32 SizeRule, float FillWeight)
@@ -301,6 +412,162 @@ namespace Compat
 			return false;
 		}
 		return true;
+	}
+
+	bool SavePackageToFile(UPackage* Package, UObject* Asset, const FString& FileName)
+	{
+		if (!Package || !Asset)
+		{
+			return false;
+		}
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		// Package.h:637 — the 4.27 signature is the 9-argument one; FSavePackageArgs arrived with 5.0.
+		// TopLevelFlags / SaveFlags mirror what the 5.x path passes below.
+		return UPackage::SavePackage(Package, Asset, RF_Public | RF_Standalone, *FileName,
+			GError, nullptr, /*bForceByteSwapping*/ false, /*bWarnOfLongFilename*/ false, SAVE_NoError);
+#else
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		SaveArgs.SaveFlags = SAVE_NoError;
+		return UPackage::SavePackage(Package, Asset, *FileName, SaveArgs);
+#endif
+	}
+
+	FSlateBrush GetImageBrush(UImage* Image)	{
+		if (!Image)
+		{
+			return FSlateBrush();
+		}
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		// Image.h — UImage::Brush is a public UPROPERTY in 4.27; GetBrush() arrived with 5.0.
+		return Image->Brush;
+#else
+		return Image->GetBrush();
+#endif
+	}
+
+	void SetImageBrush(UImage* Image, const FSlateBrush& Brush)
+	{
+		if (Image)
+		{
+			// Image.h — virtual SetBrush exists in 4.27 and 5.x alike.
+			Image->SetBrush(Brush);
+		}
+	}
+
+	FSlateFontInfo GetTextFont(UTextBlock* Text)
+	{
+		if (!Text)
+		{
+			return FSlateFontInfo();
+		}
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		// TextBlock.h — FSlateFontInfo Font is a public UPROPERTY in 4.27; GetFont() is 5.x.
+		return Text->Font;
+#else
+		return Text->GetFont();
+#endif
+	}
+
+	int32 GetTextureMipCount(UTexture2D* Texture)
+	{
+		if (!Texture)
+		{
+			return INDEX_NONE;
+		}
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		// Texture2D.h:83 — PlatformData is a public member in 4.27 (GetPlatformData() is 5.x).
+		return Texture->PlatformData ? Texture->PlatformData->Mips.Num() : INDEX_NONE;
+#else
+		return Texture->GetPlatformData() ? Texture->GetPlatformData()->Mips.Num() : INDEX_NONE;
+#endif
+	}
+
+	bool TextureNeedsResourceRebuild(UTexture2D* Texture)
+	{
+		if (!Texture)
+		{
+			return false;
+		}
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		// 4.27's GetSizeX() reads PlatformData->SizeX, so comparing it with itself (the 5.x
+		// formulation) would always be false; compare against the real first mip instead.
+		const FTexturePlatformData* PlatformData = Texture->PlatformData;
+		return PlatformData && PlatformData->Mips.Num() > 0 && PlatformData->Mips[0].SizeX != PlatformData->SizeX;
+#else
+		return Texture->GetPlatformData() && Texture->GetSizeX() != Texture->GetPlatformData()->SizeX;
+#endif
+	}
+
+	void RebuildTextureResource(UTexture2D* Texture)
+	{
+		if (!Texture)
+		{
+			return;
+		}
+		Texture->ReleaseResource();
+		Texture->UpdateResource();
+#if !UE_VERSION_OLDER_THAN(5, 0, 0)
+		// UTexture::BlockOnAnyAsyncBuild arrived after 4.27 (Texture.h); 4.27's UpdateResource blocks.
+		Texture->BlockOnAnyAsyncBuild();
+#endif
+	}
+
+	void FinishAssetCompilation()
+	{
+#if !UE_VERSION_OLDER_THAN(5, 0, 0)
+		FAssetCompilingManager::Get().FinishAllCompilation();
+#endif
+		// 4.27 builds texture platform data synchronously through FinishCachePlatformData(),
+		// so there is nothing to drain here.
+	}
+
+	void EncodeLinearPixelsToPNG(const TArray<FColor>& InLinearPixels, int32 Width, int32 Height, TArray<uint8>& OutPng)
+	{
+		const int32 Count = InLinearPixels.Num();
+		TArray<FLinearColor> LinearPixels;
+		LinearPixels.Reserve(Count);
+		for (const FColor& Pixel : InLinearPixels)
+		{
+			LinearPixels.Emplace(Pixel.R / 255.0f, Pixel.G / 255.0f, Pixel.B / 255.0f, Pixel.A / 255.0f);
+		}
+
+		TArray<FColor> SrgbPixels;
+		SrgbPixels.SetNumUninitialized(Count);
+
+#if UE_VERSION_OLDER_THAN(5, 0, 0)
+		// 4.27 has no ConvertFLinearColorsToFColorSRGB (that arrived with 5.x colour management).
+		// The input is already quantized to 8 bits, so a 256-entry transfer table is exact:
+		// c' = c <= 0.0031308 ? 12.92*c : 1.055*c^(1/2.4) - 0.055
+		static const TArray<uint8> LinearToSrgb = []
+		{
+			TArray<uint8> Table;
+			Table.SetNumUninitialized(256);
+			for (int32 Index = 0; Index < 256; ++Index)
+			{
+				const double Linear = Index / 255.0;
+				const double Encoded = Linear <= 0.0031308 ? 12.92 * Linear : 1.055 * FMath::Pow(Linear, 1.0 / 2.4) - 0.055;
+				Table[Index] = (uint8)FMath::Clamp(FMath::RoundToInt(Encoded * 255.0), 0, 255);
+			}
+			return Table;
+		}();
+
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FColor& Pixel = InLinearPixels[Index];
+			SrgbPixels[Index] = FColor(LinearToSrgb[Pixel.R], LinearToSrgb[Pixel.G], LinearToSrgb[Pixel.B], Pixel.A);
+		}
+		// 4.27's ImageUtils only offers CompressImageArray(TArray<FColor>, TArray<uint8>), which
+		// swaps R/B on the way into the RGBA PNG.
+		FImageUtils::CompressImageArray(Width, Height, SrgbPixels, OutPng);
+#else
+		ConvertFLinearColorsToFColorSRGB(LinearPixels.GetData(), SrgbPixels.GetData(), Count);
+
+		// 5.x needs the 64-bit allocator and a TArrayView.
+		TArray<uint8, FDefaultAllocator64> Png;
+		FImageUtils::PNGCompressImageArray(Width, Height, TArrayView<const FColor>(SrgbPixels), Png);
+		OutPng.Append(Png.GetData(), Png.Num());
+#endif
 	}
 }
 }

@@ -35,7 +35,8 @@ docs/                   design doc, IR contract, competitive survey, extraction 
 
 ## Requirements
 
-- Unreal Engine 5.x editor (verified on 5.7; 4.27/5.0–5.6/5.8–5.9 branches are planned, see design doc §3.3)
+- Unreal Engine editor: **4.27 (4.27.2) is the verified daily-dev target**; 5.7 keeps its code path but the host project is pinned to 4.27. 5.0–5.6 / 5.9 are not adapted (see design doc §3.3)
+- Visual Studio 2022 works for 4.27 as-is (verified with MSVC 14.43 — only a "newer than VS2019" warning)
 - [Bun](https://bun.sh) ≥ 1.3 for the author-side toolchain
 
 The plugin itself does not need Bun, Node, Python or any third-party plugin.
@@ -63,7 +64,8 @@ pwsh scripts/make-fixtures.ps1   # optional: gradient PNG + local TTF -> build/a
 Then discovery, not configuration:
 
 ```bash
-export UE_ROOT="C:/Program Files/Epic Games/UE_5.7"     # optional, auto-detected if standard
+export UE_ROOT="C:/Program Files/Epic Games/UE_4.27"    # optional, auto-detected if standard
+export TSX2UMG_ENGINE=4.27                              # optional pin; discovery otherwise prefers the newest install
 export TSX2UMG_PROJECT="C:/path/to/Host/Host.uproject"  # optional, nearest .uproject upward otherwise
 bun run bake --assets build/assets.json --report build/bake-report.json
 bun run shot /Game/Generated/UI/WBP_MainMenu --out build/shots/umg_main-menu.png
@@ -81,9 +83,11 @@ Exit codes follow the report contract: `0` ok, `2` author-fixable, `3` execution
 
 ## Status
 
-Working today: TSX → IR → WBP bake, texture/font import (CJK renders correctly), channel-B screenshot via `FWidgetRenderer`, and **dual-render acceptance** — `shot-web` (headless Edge) and `shot` (UMG) both driven by `bun src/cli.ts verify`, with colour matched to within 2/255.
+Working today: TSX → IR → WBP bake, texture/font import (CJK renders correctly), channel-B screenshot via `FWidgetRenderer`, and **dual-render acceptance** — `shot-web` (headless Edge) and `shot` (UMG) both driven by `bun src/cli.ts verify`, with colour matched to within 2/255. The whole chain is verified end-to-end on **4.27.2**; `Host/Host.uproject` is pinned to `4.27`, and the per-generation differences live in `TSX2UMGCompat.cpp` only (the G3/5.7 path is kept in the same file but is no longer the host's target).
 
-Known gaps: four layout/metrics parity deltas between the web preview and the baked UMG (vbox child width semantics, ~130px content offset, button tint, font metrics); compression strategy for imported textures; `-Force` fingerprint check; channel for 4.27 / 5.0–5.6 / 5.9.
+**Twenty widget types** are whitelisted and bake end-to-end: `canvas vbox hbox overlay grid uniformgrid wrap scroll switcher sizebox scalebox border button checkbox slider spinbox progress image text richtext spacer`. `examples/controls-gallery.umg.tsx` instantiates every one of them in a single page, and `bun src/cli.ts verify examples/controls-gallery.umg.tsx` produces the two comparison screenshots.
+
+Known gaps: four layout/metrics parity deltas between the web preview and the baked UMG (vbox child width semantics, ~130px content offset, button tint, font metrics); `GridPanel`/`UniformGridPanel` children size to content rather than to `minSlotWidth`/`minSlotHeight`; `<richtext>` needs an explicit `font` (no Slate fallback face, and no inline markup without a style row set); compression strategy for imported textures; `-Force` fingerprint check; channel for 4.27 / 5.0–5.6 / 5.9.
 
 Pick up from [docs/HANDOFF.md](docs/HANDOFF.md) — it lists exact commands, engine API facts, and the "do not retry" list.
 

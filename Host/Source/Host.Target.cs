@@ -9,7 +9,7 @@ public class HostTarget : TargetRules
 	{
 		Type = TargetType.Game;
 		DefaultBuildSettings = BuildSettingsVersion.Latest;
-		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
+		// IncludeOrderVersion only exists on 5.0+ (TargetRules.cs); see HostEditor.Target.cs.
 		ExtraModuleNames.AddRange(new string[] { });
 	}
 }

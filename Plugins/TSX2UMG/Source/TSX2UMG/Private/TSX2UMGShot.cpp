@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "TSX2UMGShot.h"
+#include "TSX2UMGCompat.h"
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -96,7 +97,7 @@ namespace TSX2UMG
 				FString Detail;
 				if (UImage* AsImage = Cast<UImage>(InWidget))
 				{
-					const FSlateBrush& Brush = AsImage->GetBrush();
+					const FSlateBrush Brush = Compat::GetImageBrush(AsImage);
 					const FLinearColor Tint = Brush.TintColor.GetSpecifiedColor();
 					Detail = FString::Printf(TEXT(" brush=%s drawAs=%d tint=%s"),
 						Brush.GetResourceObject() ? *GetNameSafe(Brush.GetResourceObject()) : TEXT("none"),
@@ -106,16 +107,16 @@ namespace TSX2UMG
 				const FGeometry& Geo = (InWidget->GetCachedWidget().IsValid() ? InWidget->GetCachedWidget()->GetCachedGeometry() : FGeometry());
 				if (UImage* AsImage = Cast<UImage>(InWidget))
 				{
-					if (UTexture2D* Tex = Cast<UTexture2D>(AsImage->GetBrush().GetResourceObject()))
+					if (UTexture2D* Tex = Cast<UTexture2D>(Compat::GetImageBrush(AsImage).GetResourceObject()))
 					{
-						const FSlateBrush& Brush = AsImage->GetBrush();
+						const FSlateBrush Brush = Compat::GetImageBrush(AsImage);
 						Detail += FString::Printf(TEXT(" texValid=%d hasRes=%d size=%dx%d fmt=%d mips=%d imgType=%d imgSize=%.0fx%.0f"),
 							Tex->IsValidLowLevel() ? 1 : 0,
 							Tex->GetResource() ? 1 : 0,
 							Tex->GetSizeX(),
 							Tex->GetSizeY(),
 							static_cast<int32>(Tex->GetPixelFormat()),
-							Tex->GetPlatformData() ? Tex->GetPlatformData()->Mips.Num() : -1,
+							Compat::GetTextureMipCount(Tex),
 							static_cast<int32>(Brush.GetImageType()),
 							Brush.ImageSize.X,
 							Brush.ImageSize.Y);
@@ -168,19 +169,17 @@ namespace TSX2UMG
 				{
 					continue;
 				}
-				UTexture2D* Tex = Cast<UTexture2D>(AsImage->GetBrush().GetResourceObject());
+				UTexture2D* Tex = Cast<UTexture2D>(Compat::GetImageBrush(AsImage).GetResourceObject());
 				if (!Tex)
 				{
 					continue;
 				}
 				// The RHI resource can be created from placeholder platform data before the package
 				// has finished loading the real mips, which leaves the texture at the default 32x32
-				// and Slate sampling nothing. Rebuild it whenever the reported size disagrees.
-				if (Tex->GetPlatformData() && Tex->GetSizeX() != Tex->GetPlatformData()->SizeX)
+				// and Slate sampling nothing. Rebuild it whenever the sizes disagree.
+				if (Compat::TextureNeedsResourceRebuild(Tex))
 				{
-					Tex->ReleaseResource();
-					Tex->UpdateResource();
-					Tex->BlockOnAnyAsyncBuild();
+					Compat::RebuildTextureResource(Tex);
 					UE_LOG(LogTemp, Display, TEXT("TSX2UMG: rebuilt resource %s -> %dx%d"),
 						*Tex->GetName(), Tex->GetSizeX(), Tex->GetSizeY());
 				}
@@ -188,14 +187,14 @@ namespace TSX2UMG
 				// Slate only samples a brush whose ImageType is FullColor; a brush that was authored
 				// through a path that left it at NoResource falls back to the "missing resource"
 				// draw. Reattach the resource before rendering so the shot reflects the texture.
-				FSlateBrush Brush = AsImage->GetBrush();
+				FSlateBrush Brush = Compat::GetImageBrush(AsImage);
 				Brush.SetResourceObject(Tex);
 				Brush.ImageType = ESlateBrushImageType::FullColor;
 				if (Tex->GetSizeX() > 0 && Tex->GetSizeY() > 0)
 				{
 					Brush.ImageSize = FVector2D((float)Tex->GetSizeX(), (float)Tex->GetSizeY());
 				}
-				AsImage->SetBrush(Brush);
+				Compat::SetImageBrush(AsImage, Brush);
 			}
 		}
 		FlushRenderingCommands();
@@ -205,6 +204,7 @@ namespace TSX2UMG
 		// FWidgetRenderer's bUseGammaCorrection) keeps the draw pass untouched: that flag over-encodes
 		// already-sRGB values and lifts near-black pixels to grey.
 		FWidgetRenderer Renderer(/*bUseGammaCorrection*/ false);
+		// WidgetRenderer.h has SetIsPrepassNeeded in 4.27 and 5.x alike.
 		Renderer.SetIsPrepassNeeded(false);
 		UTextureRenderTarget2D* Target = Renderer.DrawWidget(ScreenshotRoot, DrawSize);
 		if (!Target)
@@ -216,28 +216,18 @@ namespace TSX2UMG
 
 		bool bSaved = false;
 		{
-			// The target holds the widget pass in linear space, quantized to 8 bits. Read the raw
-			// bytes, treat them as linear, and encode to sRGB: that is the transfer the target is
-			// missing and the reason colours used to come out darkened. (ReadLinearColorPixels would
-			// decode once more, so read bytes instead.)
+			// The target holds the widget pass in linear space, quantized to 8 bits. The linear
+			// -> sRGB transfer and the PNG encoding are generation-specific helpers, so both live
+			// behind Compat (see EncodeLinearPixelsToPNG).
 			TArray<FColor> RawPixels;
 			FRenderTarget* RenderTarget = Target->GameThread_GetRenderTargetResource();
 			if (RenderTarget && RenderTarget->ReadPixels(RawPixels))
 			{
-				TArray<FLinearColor> LinearPixels;
-				LinearPixels.Reserve(RawPixels.Num());
-				for (const FColor& Pixel : RawPixels)
-				{
-					LinearPixels.Emplace(Pixel.R / 255.0f, Pixel.G / 255.0f, Pixel.B / 255.0f, Pixel.A / 255.0f);
-				}
-				TArray<FColor> SrgbPixels;
-				SrgbPixels.SetNumUninitialized(LinearPixels.Num());
-				ConvertFLinearColorsToFColorSRGB(LinearPixels.GetData(), SrgbPixels.GetData(), LinearPixels.Num());
-
-				TArray<uint8, FDefaultAllocator64> Png;
 				const int32 Width = FMath::RoundToInt(DrawSize.X);
 				const int32 Height = FMath::RoundToInt(DrawSize.Y);
-				FImageUtils::PNGCompressImageArray(Width, Height, TArrayView<const FColor>(SrgbPixels), Png);
+
+				TArray<uint8> Png;
+				Compat::EncodeLinearPixelsToPNG(RawPixels, Width, Height, Png);
 				if (Png.Num() > 0)
 				{
 					TUniquePtr<FArchive> Ar(IFileManager::Get().CreateFileWriter(*OutPngPath));

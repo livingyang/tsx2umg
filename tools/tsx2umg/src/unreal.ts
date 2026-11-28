@@ -13,11 +13,16 @@ import path from 'node:path';
 export const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 
 function editorExe(engineRoot: string): string | undefined {
-	const candidates = [
-		path.join(engineRoot, 'Engine', 'Binaries', 'Win64', 'UnrealEditor-Cmd.exe'),
-		path.join(engineRoot, 'Engine', 'Binaries', 'Mac', 'UnrealEditor-Cmd'),
-		path.join(engineRoot, 'Engine', 'Binaries', 'Linux', 'UnrealEditor-Cmd'),
-	];
+	// 5.0+ names it UnrealEditor-Cmd; 4.27 and earlier name it UE4Editor-Cmd.
+	const names = ['UnrealEditor-Cmd', 'UE4Editor-Cmd'];
+	const candidates: string[] = [];
+	for (const name of names) {
+		candidates.push(
+			path.join(engineRoot, 'Engine', 'Binaries', 'Win64', `${name}.exe`),
+			path.join(engineRoot, 'Engine', 'Binaries', 'Mac', name),
+			path.join(engineRoot, 'Engine', 'Binaries', 'Linux', name),
+		);
+	}
 	return candidates.find((candidate) => existsSync(candidate));
 }
 
@@ -41,10 +46,19 @@ export function findEngine(): string {
 		for (const version of versions) roots.push(path.join(dir, version));
 	}
 
-	for (const root of roots) {
+	// Optional pin: TSX2UMG_ENGINE=4.27 keeps discovery from silently picking a newer install
+	// (the sort is textual, so "UE_5.7" always wins otherwise).
+	const pin = process.env.TSX2UMG_ENGINE?.trim();
+	const wanted = pin ? roots.filter((root) => path.basename(root).endsWith(pin) || path.basename(root) === pin) : [];
+
+	for (const root of [...wanted, ...roots]) {
 		if (editorExe(root)) return root;
 	}
-	throw new Error('TSX2UMG: no Unreal Engine found. Set UE_ROOT to the engine install directory.');
+	throw new Error(
+		pin
+			? `TSX2UMG: no engine matching TSX2UMG_ENGINE=${pin} found. Set UE_ROOT to the engine install directory.`
+			: 'TSX2UMG: no Unreal Engine found. Set UE_ROOT to the engine install directory.',
+	);
 }
 
 /** Nearest `.uproject`: TSX2UMG_PROJECT first, then walking up from the working directory. */

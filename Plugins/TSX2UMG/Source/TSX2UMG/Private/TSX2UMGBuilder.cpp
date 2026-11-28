@@ -22,8 +22,28 @@
 #include "Components/Button.h"
 #include "Components/ButtonSlot.h"
 #include "Components/Spacer.h"
+#include "Components/Border.h"
+#include "Components/BorderSlot.h"
+#include "Components/GridPanel.h"
+#include "Components/GridSlot.h"
+#include "Components/UniformGridPanel.h"
+#include "Components/UniformGridSlot.h"
+#include "Components/WrapBox.h"
+#include "Components/WrapBoxSlot.h"
+#include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
+#include "Components/WidgetSwitcher.h"
+#include "Components/WidgetSwitcherSlot.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
+#include "Components/ProgressBar.h"
+#include "Components/CheckBox.h"
+#include "Components/Slider.h"
+#include "Components/SpinBox.h"
+#include "Components/RichTextBlock.h"
 #include "Components/PanelSlot.h"
 #include "Components/SlateWrapperTypes.h"
+#include "Styling/CoreStyle.h"
 #include "Engine/Font.h"
 
 #include "Engine/Texture2D.h"
@@ -157,8 +177,20 @@ namespace
 		if (Type == TEXT("HorizontalBox")) { return UHorizontalBox::StaticClass(); }
 		if (Type == TEXT("Overlay")) { return UOverlay::StaticClass(); }
 		if (Type == TEXT("SizeBox")) { return USizeBox::StaticClass(); }
+		if (Type == TEXT("ScaleBox")) { return UScaleBox::StaticClass(); }
+		if (Type == TEXT("Border")) { return UBorder::StaticClass(); }
+		if (Type == TEXT("GridPanel")) { return UGridPanel::StaticClass(); }
+		if (Type == TEXT("UniformGridPanel")) { return UUniformGridPanel::StaticClass(); }
+		if (Type == TEXT("WrapBox")) { return UWrapBox::StaticClass(); }
+		if (Type == TEXT("ScrollBox")) { return UScrollBox::StaticClass(); }
+		if (Type == TEXT("WidgetSwitcher")) { return UWidgetSwitcher::StaticClass(); }
 		if (Type == TEXT("Image")) { return UImage::StaticClass(); }
 		if (Type == TEXT("TextBlock")) { return UTextBlock::StaticClass(); }
+		if (Type == TEXT("RichTextBlock")) { return URichTextBlock::StaticClass(); }
+		if (Type == TEXT("ProgressBar")) { return UProgressBar::StaticClass(); }
+		if (Type == TEXT("CheckBox")) { return UCheckBox::StaticClass(); }
+		if (Type == TEXT("Slider")) { return USlider::StaticClass(); }
+		if (Type == TEXT("SpinBox")) { return USpinBox::StaticClass(); }
 		if (Type == TEXT("Button")) { return UButton::StaticClass(); }
 		if (Type == TEXT("Spacer")) { return USpacer::StaticClass(); }
 		return nullptr;
@@ -167,7 +199,21 @@ namespace
 	bool IsContainerType(const FString& Type)
 	{
 		return Type == TEXT("CanvasPanel") || Type == TEXT("VerticalBox") || Type == TEXT("HorizontalBox")
-			|| Type == TEXT("Overlay") || Type == TEXT("SizeBox") || Type == TEXT("Button");
+			|| Type == TEXT("Overlay") || Type == TEXT("SizeBox") || Type == TEXT("ScaleBox")
+			|| Type == TEXT("Border") || Type == TEXT("GridPanel") || Type == TEXT("UniformGridPanel")
+			|| Type == TEXT("WrapBox") || Type == TEXT("ScrollBox") || Type == TEXT("WidgetSwitcher")
+			|| Type == TEXT("Button") || Type == TEXT("CheckBox");
+	}
+
+	/** Slots of the content widgets hold exactly one child. 0 = no cap. */
+	int32 ChildLimit(const FString& Type)
+	{
+		if (Type == TEXT("Button") || Type == TEXT("Border") || Type == TEXT("SizeBox")
+			|| Type == TEXT("ScaleBox") || Type == TEXT("ScrollBox") || Type == TEXT("CheckBox"))
+		{
+			return 1;
+		}
+		return 0;
 	}
 }
 
@@ -290,7 +336,17 @@ UWidget* FTSX2UMGBuilder::BuildNode(UWidgetTree* Tree, const TSharedPtr<FJsonObj
 		}
 	}
 
-	// Children (containers only). Button accepts at most one child.
+	const TSharedPtr<FJsonObject>* ControlObj = nullptr;
+	if (Node->TryGetObjectField(TEXT("control"), ControlObj) && ControlObj && ControlObj->IsValid())
+	{
+		if (!ApplyControl(Widget, Type, *ControlObj, NodePath, OutError))
+		{
+			return nullptr;
+		}
+	}
+
+	// Children (containers only). Content widgets (Button/Border/SizeBox/ScaleBox/ScrollBox/
+	// CheckBox) accept exactly one.
 	const TArray<TSharedPtr<FJsonValue>>* Children = nullptr;
 	const bool bHasChildren = Node->TryGetArrayField(TEXT("children"), Children) && Children;
 
@@ -299,9 +355,10 @@ UWidget* FTSX2UMGBuilder::BuildNode(UWidgetTree* Tree, const TSharedPtr<FJsonObj
 		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s type '%s' cannot have children"), *NodePath, *Type);
 		return nullptr;
 	}
-	if (bHasChildren && Type == TEXT("Button") && Children->Num() > 1)
+	const int32 Limit = ChildLimit(Type);
+	if (bHasChildren && Limit > 0 && Children->Num() > Limit)
 	{
-		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s Button accepts at most 1 child, got %d"), *NodePath, Children->Num());
+		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s %s accepts at most %d child, got %d"), *NodePath, *Type, Limit, Children->Num());
 		return nullptr;
 	}
 
@@ -355,6 +412,16 @@ UWidget* FTSX2UMGBuilder::BuildNode(UWidgetTree* Tree, const TSharedPtr<FJsonObj
 		Stats.Variables++;
 		Stats.Contracts.Add(FContractEntry{ Name, TEXT("OnClicked") });
 	}
+	else if (Type == TEXT("CheckBox"))
+	{
+		Stats.Variables++;
+		Stats.Contracts.Add(FContractEntry{ Name, TEXT("OnCheckStateChanged") });
+	}
+	else if (Type == TEXT("Slider") || Type == TEXT("SpinBox"))
+	{
+		Stats.Variables++;
+		Stats.Contracts.Add(FContractEntry{ Name, TEXT("OnValueChanged") });
+	}
 
 	return Widget;
 }
@@ -397,25 +464,74 @@ bool FTSX2UMGBuilder::ApplySlot(UWidget* Child, UPanelSlot* Slot, const TSharedP
 		return true;
 	}
 
-	if (Cast<UVerticalBoxSlot>(Slot) || Cast<UHorizontalBoxSlot>(Slot) || Cast<UOverlaySlot>(Slot) || Cast<UButtonSlot>(Slot))
+	// Everything below is a slot of a panel/content widget. Which keys are legal depends on the
+	// slot class, so the table mirrors check.ts SLOT_KEYS one to one: an author typo must fail
+	// here with the same E_IR_SLOT the Node side already reported.
+	const bool bBox = Cast<UVerticalBoxSlot>(Slot) != nullptr;
+	const bool bHBox = Cast<UHorizontalBoxSlot>(Slot) != nullptr;
+	const bool bAlignOnly = Cast<UOverlaySlot>(Slot) || Cast<UButtonSlot>(Slot) || Cast<UBorderSlot>(Slot)
+		|| Cast<UScrollBoxSlot>(Slot) || Cast<UWidgetSwitcherSlot>(Slot) || Cast<USizeBoxSlot>(Slot)
+		|| Cast<UScaleBoxSlot>(Slot);
+	UGridSlot* GridSlot = Cast<UGridSlot>(Slot);
+	UUniformGridSlot* UniformGridSlot = Cast<UUniformGridSlot>(Slot);
+	UWrapBoxSlot* WrapBoxSlot = Cast<UWrapBoxSlot>(Slot);
+
+	if (!bBox && !bHBox && !bAlignOnly && !GridSlot && !UniformGridSlot && !WrapBoxSlot)
 	{
-		TArray<double> Padding;
-		if (ReadNumberArray(SlotObj, TEXT("padding"), 4, Padding))
-		{
-			Compat::ApplyPadding(Slot, FMargin(Padding[0], Padding[1], Padding[2], Padding[3]));
-		}
+		// A neutral slot (a custom panel added later). Nothing to validate, nothing to write.
+		return true;
+	}
 
-		FString HAlignValue, VAlignValue;
-		if (SlotObj->TryGetStringField(TEXT("hAlign"), HAlignValue) || SlotObj->TryGetStringField(TEXT("align"), HAlignValue))
-		{
-			// 'align' applies to the cross axis of the parent box: VBox → horizontal.
-			const uint8 H = static_cast<uint8>(ParseHAlign(HAlignValue));
-			const uint8 V = SlotObj->TryGetStringField(TEXT("vAlign"), VAlignValue)
-				? static_cast<uint8>(ParseVAlign(VAlignValue))
-				: static_cast<uint8>(VAlign_Fill);
-			Compat::ApplyBoxAlign(Slot, H, V);
-		}
+	TSet<FString> Allowed;
+	if (bBox || bHBox)
+	{
+		Allowed = { TEXT("padding"), TEXT("hAlign"), TEXT("align"), TEXT("vAlign"), TEXT("size"), TEXT("fillWeight") };
+	}
+	else if (GridSlot)
+	{
+		Allowed = { TEXT("padding"), TEXT("hAlign"), TEXT("align"), TEXT("vAlign"), TEXT("row"), TEXT("column"), TEXT("layer"), TEXT("rowSpan"), TEXT("columnSpan") };
+	}
+	else if (UniformGridSlot)
+	{
+		Allowed = { TEXT("hAlign"), TEXT("align"), TEXT("vAlign"), TEXT("row"), TEXT("column") };
+	}
+	else if (WrapBoxSlot)
+	{
+		Allowed = { TEXT("padding"), TEXT("hAlign"), TEXT("align"), TEXT("vAlign"), TEXT("fill"), TEXT("fillSpanWhenLessThan") };
+	}
+	else
+	{
+		Allowed = { TEXT("padding"), TEXT("hAlign"), TEXT("align"), TEXT("vAlign") };
+	}
 
+	for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : SlotObj->Values)
+	{
+		if (!Allowed.Contains(Pair.Key))
+		{
+			OutError = FString::Printf(TEXT("E_IR_SLOT: %s '%s' is not a slot field of the parent"), *NodePath, *Pair.Key);
+			return false;
+		}
+	}
+
+	TArray<double> Padding;
+	if (ReadNumberArray(SlotObj, TEXT("padding"), 4, Padding))
+	{
+		Compat::ApplyPadding(Slot, FMargin(Padding[0], Padding[1], Padding[2], Padding[3]));
+	}
+
+	FString HAlignValue, VAlignValue;
+	if (SlotObj->TryGetStringField(TEXT("hAlign"), HAlignValue) || SlotObj->TryGetStringField(TEXT("align"), HAlignValue))
+	{
+		// 'align' applies to the cross axis of the parent box: VBox → horizontal.
+		const uint8 H = static_cast<uint8>(ParseHAlign(HAlignValue));
+		const uint8 V = SlotObj->TryGetStringField(TEXT("vAlign"), VAlignValue)
+			? static_cast<uint8>(ParseVAlign(VAlignValue))
+			: static_cast<uint8>(VAlign_Fill);
+		Compat::ApplyBoxAlign(Slot, H, V);
+	}
+
+	if (bBox || bHBox)
+	{
 		FString SizeValue;
 		if (SlotObj->TryGetStringField(TEXT("size"), SizeValue))
 		{
@@ -423,10 +539,35 @@ bool FTSX2UMGBuilder::ApplySlot(UWidget* Child, UPanelSlot* Slot, const TSharedP
 			SlotObj->TryGetNumberField(TEXT("fillWeight"), FillWeight);
 			Compat::ApplyBoxSize(Slot, SizeValue == TEXT("fill") ? SlotFill : SlotAuto, static_cast<float>(FillWeight));
 		}
-		return true;
 	}
 
-	// SizeBox/其它 slot：M0 不做尺寸覆盖，交给 SizeBox 自身属性。
+	if (GridSlot)
+	{
+		int32 Row = 0, Column = 0, Layer = 0, RowSpan = 1, ColumnSpan = 1;
+		SlotObj->TryGetNumberField(TEXT("row"), Row);
+		SlotObj->TryGetNumberField(TEXT("column"), Column);
+		SlotObj->TryGetNumberField(TEXT("layer"), Layer);
+		SlotObj->TryGetNumberField(TEXT("rowSpan"), RowSpan);
+		SlotObj->TryGetNumberField(TEXT("columnSpan"), ColumnSpan);
+		Compat::ApplyGridCell(Slot, Row, Column, Layer, RowSpan, ColumnSpan);
+	}
+
+	if (UniformGridSlot)
+	{
+		int32 Row = 0, Column = 0;
+		SlotObj->TryGetNumberField(TEXT("row"), Row);
+		SlotObj->TryGetNumberField(TEXT("column"), Column);
+		Compat::ApplyUniformGridCell(Slot, Row, Column);
+	}
+
+	if (WrapBoxSlot)
+	{
+		bool bFill = false;
+		double FillSpanWhenLessThan = 0.0;
+		SlotObj->TryGetBoolField(TEXT("fill"), bFill);
+		SlotObj->TryGetNumberField(TEXT("fillSpanWhenLessThan"), FillSpanWhenLessThan);
+		Compat::ApplyWrapFill(Slot, bFill, static_cast<float>(FillSpanWhenLessThan));
+	}
 	return true;
 }
 
@@ -454,6 +595,22 @@ bool FTSX2UMGBuilder::ApplyStyle(UWidget* Widget, const TSharedPtr<FJsonObject>&
 		{
 			Button->SetBackgroundColor(Color);
 		}
+		else if (UBorder* Border = Cast<UBorder>(Widget))
+		{
+			Border->SetBrushColor(Color);
+		}
+		else if (UProgressBar* Progress = Cast<UProgressBar>(Widget))
+		{
+			Progress->SetFillColorAndOpacity(Color);
+		}
+		else if (USlider* Slider = Cast<USlider>(Widget))
+		{
+			Slider->SetSliderBarColor(Color);
+		}
+		else if (URichTextBlock* RichText = Cast<URichTextBlock>(Widget))
+		{
+			RichText->SetDefaultColorAndOpacity(FSlateColor(Color));
+		}
 	}
 
 	double Opacity = 1.0;
@@ -473,10 +630,11 @@ bool FTSX2UMGBuilder::ApplyStyle(UWidget* Widget, const TSharedPtr<FJsonObject>&
 bool FTSX2UMGBuilder::ApplyBrush(UWidget* Widget, const TSharedPtr<FJsonObject>& BrushObj, const FString& NodePath, FString& OutError)
 {
 	UImage* Image = Cast<UImage>(Widget);
+	UBorder* Border = Cast<UBorder>(Widget);
 	UButton* Button = Cast<UButton>(Widget);
-	if (!Image && !Button)
+	if (!Image && !Border && !Button)
 	{
-		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s 'brush' is only valid on Image/Button"), *NodePath);
+		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s 'brush' is only valid on Image/Border/Button"), *NodePath);
 		return false;
 	}
 
@@ -488,20 +646,27 @@ bool FTSX2UMGBuilder::ApplyBrush(UWidget* Widget, const TSharedPtr<FJsonObject>&
 		{
 			return false;
 		}
+		// Build the brush explicitly instead of relying on SetBrushFromTexture: the helper
+		// leaves ImageType at NoResource in some paths, and a brush with NoResource is drawn
+		// through Slate's "missing resource" fallback (flat gray, half alpha) even though the
+		// texture object and its RHI resource are perfectly fine. A Border gets a fresh brush
+		// (it has no getter across all supported generations); the Image keeps its own brush so
+		// the nine-slice margins set below survive.
+		FSlateBrush Brush = Image ? Compat::GetImageBrush(Image) : FSlateBrush();
+		Brush.SetResourceObject(Texture);
+		Brush.ImageType = ESlateBrushImageType::FullColor;
+		Brush.DrawAs = ESlateBrushDrawType::Image;
+		Brush.ImageSize = FVector2D(
+			static_cast<float>(Texture->GetSizeX()),
+			static_cast<float>(Texture->GetSizeY()));
+
 		if (Image)
 		{
-			// Build the brush explicitly instead of relying on SetBrushFromTexture: the helper
-			// leaves ImageType at NoResource in some paths, and a brush with NoResource is drawn
-			// through Slate's "missing resource" fallback (flat gray, half alpha) even though the
-			// texture object and its RHI resource are perfectly fine.
-			FSlateBrush Brush = Image->GetBrush();
-			Brush.SetResourceObject(Texture);
-			Brush.ImageType = ESlateBrushImageType::FullColor;
-			Brush.DrawAs = ESlateBrushDrawType::Image;
-			Brush.ImageSize = FVector2D(
-				static_cast<float>(Texture->GetSizeX()),
-				static_cast<float>(Texture->GetSizeY()));
 			Image->SetBrush(Brush);
+		}
+		else if (Border)
+		{
+			Border->SetBrush(Brush);
 		}
 		else
 		{
@@ -519,7 +684,7 @@ bool FTSX2UMGBuilder::ApplyBrush(UWidget* Widget, const TSharedPtr<FJsonObject>&
 
 		if (Image)
 		{
-			FSlateBrush Brush = Image->GetBrush();
+			FSlateBrush Brush = Compat::GetImageBrush(Image);
 			Brush.DrawAs = DrawAs;
 			TArray<double> SliceMargin;
 			if (ReadNumberArray(BrushObj, TEXT("margin"), 4, SliceMargin))
@@ -535,9 +700,10 @@ bool FTSX2UMGBuilder::ApplyBrush(UWidget* Widget, const TSharedPtr<FJsonObject>&
 bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& TextObj, const FString& NodePath, FString& OutError)
 {
 	UTextBlock* Text = Cast<UTextBlock>(Widget);
-	if (!Text)
+	URichTextBlock* RichText = Cast<URichTextBlock>(Widget);
+	if (!Text && !RichText)
 	{
-		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s 'text' is only valid on TextBlock"), *NodePath);
+		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s 'text' is only valid on TextBlock/RichTextBlock"), *NodePath);
 		return false;
 	}
 
@@ -552,16 +718,14 @@ bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& 
 		return false;
 	}
 
-	if (!LocalizationKey.IsEmpty())
-	{
-		Text->SetText(Compat::MakeLocalizableText(Namespace, LocalizationKey, DefaultText));
-	}
-	else
-	{
-		Text->SetText(FText::FromString(DefaultText));
-	}
+	const FText Value = LocalizationKey.IsEmpty()
+		? FText::FromString(DefaultText)
+		: Compat::MakeLocalizableText(Namespace, LocalizationKey, DefaultText);
 
-	FSlateFontInfo Font = Text->GetFont();
+	// Rich text keeps its own style block (a URichTextBlock has no UTextBlock::Font); take the
+	// current default style and override only what the IR states.
+	FSlateFontInfo Font = Text ? Compat::GetTextFont(Text) : RichText->GetDefaultTextStyle().Font;
+
 	double Size = 0.0;
 	if (TextObj->TryGetNumberField(TEXT("size"), Size) && Size > 0.0)
 	{
@@ -585,27 +749,233 @@ bool FTSX2UMGBuilder::ApplyText(UWidget* Widget, const TSharedPtr<FJsonObject>& 
 	{
 		Font.TypefaceFontName = FName(Typeface);
 	}
+
+	FLinearColor Color = FLinearColor::White;
+	bool bHasColor = false;
 	FString TextColor;
 	if (TextObj->TryGetStringField(TEXT("color"), TextColor))
 	{
 		bool bOk = false;
-		const FLinearColor Color = ParseColor(TextColor, bOk);
+		Color = ParseColor(TextColor, bOk);
 		if (!bOk)
 		{
 			OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s bad text color '%s'"), *NodePath, *TextColor);
 			return false;
 		}
-		Text->SetColorAndOpacity(FSlateColor(Color));
+		bHasColor = true;
 	}
-	Text->SetFont(Font);
 
+	ETextJustify::Type Justification = ETextJustify::Left;
 	FString Justify;
 	if (TextObj->TryGetStringField(TEXT("justify"), Justify))
 	{
-		ETextJustify::Type Justification = ETextJustify::Left;
 		if (Justify == TEXT("center")) { Justification = ETextJustify::Center; }
 		else if (Justify == TEXT("right")) { Justification = ETextJustify::Right; }
+	}
+
+	if (Text)
+	{
+		Text->SetText(Value);
+		Text->SetFont(Font);
+		if (bHasColor)
+		{
+			Text->SetColorAndOpacity(FSlateColor(Color));
+		}
 		Text->SetJustification(Justification);
+	}
+	else
+	{
+		RichText->SetText(Value);
+		// A URichTextBlock resolves every run through its default text style. The widget default
+		// style carries no usable font face, so plain text comes out as one "missing glyph" box
+		// per character. When the IR names no imported font, fall back to the same Roboto face a
+		// TextBlock uses; then rich text looks exactly like a TextBlock for unstyled content.
+		if (FontName.IsEmpty())
+		{
+			Font = FCoreStyle::GetDefaultFontStyle(FName(TEXT("Regular")), Font.Size > 0 ? Font.Size : 24);
+		}
+		RichText->SetDefaultFont(Font);
+		if (bHasColor)
+		{
+			RichText->SetDefaultColorAndOpacity(FSlateColor(Color));
+		}
+		RichText->SetJustification(Justification);
+	}
+	return true;
+}
+
+/**
+ * Widget-level scalars. The allowed key set mirrors JSX CONTROL_SPECS: a key that table does not
+ * declare for this type is an author bug and must fail loudly instead of being silently dropped.
+ */
+bool FTSX2UMGBuilder::ApplyControl(UWidget* Widget, const FString& Type, const TSharedPtr<FJsonObject>& ControlObj, const FString& NodePath, FString& OutError)
+{
+	TSet<FString> Allowed;
+	if (Type == TEXT("Border"))
+	{
+		Allowed = { TEXT("padding"), TEXT("hAlign"), TEXT("vAlign") };
+	}
+	else if (Type == TEXT("UniformGridPanel"))
+	{
+		Allowed = { TEXT("slotPadding"), TEXT("minSlotWidth"), TEXT("minSlotHeight") };
+	}
+	else if (Type == TEXT("WrapBox"))
+	{
+		Allowed = { TEXT("innerPadding") };
+	}
+	else if (Type == TEXT("WidgetSwitcher"))
+	{
+		Allowed = { TEXT("index") };
+	}
+	else if (Type == TEXT("ScrollBox"))
+	{
+		Allowed = { TEXT("orientation") };
+	}
+	else if (Type == TEXT("ScaleBox"))
+	{
+		Allowed = { TEXT("stretch"), TEXT("userScale") };
+	}
+	else if (Type == TEXT("ProgressBar"))
+	{
+		Allowed = { TEXT("percent"), TEXT("fillColor") };
+	}
+	else if (Type == TEXT("CheckBox"))
+	{
+		Allowed = { TEXT("checked") };
+	}
+	else if (Type == TEXT("Slider") || Type == TEXT("SpinBox"))
+	{
+		Allowed = { TEXT("value"), TEXT("min"), TEXT("max") };
+	}
+	else
+	{
+		OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s type '%s' does not accept a 'control' block"), *NodePath, *Type);
+		return false;
+	}
+
+	for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : ControlObj->Values)
+	{
+		if (!Allowed.Contains(Pair.Key))
+		{
+			OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s '%s' is not a %s control property"), *NodePath, *Pair.Key, *Type);
+			return false;
+		}
+	}
+
+	if (UBorder* Border = Cast<UBorder>(Widget))
+	{
+		TArray<double> Padding;
+		double Uniform = 0.0;
+		if (ControlObj->TryGetNumberField(TEXT("padding"), Uniform))
+		{
+			Border->SetPadding(FMargin(Uniform));
+		}
+		else if (ReadNumberArray(ControlObj, TEXT("padding"), 4, Padding))
+		{
+			Border->SetPadding(FMargin(Padding[0], Padding[1], Padding[2], Padding[3]));
+		}
+		FString HAlignValue, VAlignValue;
+		if (ControlObj->TryGetStringField(TEXT("hAlign"), HAlignValue))
+		{
+			Border->SetHorizontalAlignment(ParseHAlign(HAlignValue));
+		}
+		if (ControlObj->TryGetStringField(TEXT("vAlign"), VAlignValue))
+		{
+			Border->SetVerticalAlignment(ParseVAlign(VAlignValue));
+		}
+	}
+	else if (UUniformGridPanel* UniformGrid = Cast<UUniformGridPanel>(Widget))
+	{
+		double SlotPadding = 0.0, MinWidth = 0.0, MinHeight = 0.0;
+		if (ControlObj->TryGetNumberField(TEXT("slotPadding"), SlotPadding)) { UniformGrid->SetSlotPadding(FMargin(SlotPadding)); }
+		if (ControlObj->TryGetNumberField(TEXT("minSlotWidth"), MinWidth)) { UniformGrid->SetMinDesiredSlotWidth(static_cast<float>(MinWidth)); }
+		if (ControlObj->TryGetNumberField(TEXT("minSlotHeight"), MinHeight)) { UniformGrid->SetMinDesiredSlotHeight(static_cast<float>(MinHeight)); }
+	}
+	else if (UWrapBox* Wrap = Cast<UWrapBox>(Widget))
+	{
+		TArray<double> InnerPadding;
+		if (ReadNumberArray(ControlObj, TEXT("innerPadding"), 2, InnerPadding))
+		{
+			Wrap->SetInnerSlotPadding(FVector2D(InnerPadding[0], InnerPadding[1]));
+		}
+	}
+	else if (UWidgetSwitcher* Switcher = Cast<UWidgetSwitcher>(Widget))
+	{
+		double Index = 0.0;
+		if (ControlObj->TryGetNumberField(TEXT("index"), Index))
+		{
+			Switcher->SetActiveWidgetIndex(static_cast<int32>(Index));
+		}
+	}
+	else if (UScrollBox* Scroll = Cast<UScrollBox>(Widget))
+	{
+		FString Orientation;
+		if (ControlObj->TryGetStringField(TEXT("orientation"), Orientation))
+		{
+			Scroll->SetOrientation(Orientation == TEXT("horizontal") ? Orient_Horizontal : Orient_Vertical);
+		}
+	}
+	else if (UScaleBox* Scale = Cast<UScaleBox>(Widget))
+	{
+		FString StretchValue;
+		if (ControlObj->TryGetStringField(TEXT("stretch"), StretchValue))
+		{
+			EStretch::Type Stretch = EStretch::ScaleToFit;
+			if (StretchValue == TEXT("none")) { Stretch = EStretch::None; }
+			else if (StretchValue == TEXT("fill")) { Stretch = EStretch::Fill; }
+			else if (StretchValue == TEXT("scaleToFitX")) { Stretch = EStretch::ScaleToFitX; }
+			else if (StretchValue == TEXT("scaleToFitY")) { Stretch = EStretch::ScaleToFitY; }
+			else if (StretchValue == TEXT("scaleToFill")) { Stretch = EStretch::ScaleToFill; }
+			else if (StretchValue == TEXT("userSpecified")) { Stretch = EStretch::UserSpecified; }
+			Scale->SetStretch(Stretch);
+		}
+		double UserScale = 1.0;
+		if (ControlObj->TryGetNumberField(TEXT("userScale"), UserScale))
+		{
+			Scale->SetUserSpecifiedScale(static_cast<float>(UserScale));
+		}
+	}
+	else if (UProgressBar* Progress = Cast<UProgressBar>(Widget))
+	{
+		double Percent = 0.0;
+		if (ControlObj->TryGetNumberField(TEXT("percent"), Percent))
+		{
+			Progress->SetPercent(static_cast<float>(FMath::Clamp(Percent, 0.0, 1.0)));
+		}
+		FString FillColor;
+		if (ControlObj->TryGetStringField(TEXT("fillColor"), FillColor))
+		{
+			bool bOk = false;
+			const FLinearColor Color = ParseColor(FillColor, bOk);
+			if (!bOk)
+			{
+				OutError = FString::Printf(TEXT("E_IR_SCHEMA: %s bad fillColor '%s'"), *NodePath, *FillColor);
+				return false;
+			}
+			Progress->SetFillColorAndOpacity(Color);
+		}
+	}
+	else if (UCheckBox* Check = Cast<UCheckBox>(Widget))
+	{
+		bool bChecked = false;
+		if (ControlObj->TryGetBoolField(TEXT("checked"), bChecked))
+		{
+			Check->SetIsChecked(bChecked);
+		}
+	}
+	else if (USlider* Slider = Cast<USlider>(Widget))
+	{
+		double Value = 0.0, Min = 0.0, Max = 0.0;
+		if (ControlObj->TryGetNumberField(TEXT("min"), Min)) { Slider->SetMinValue(static_cast<float>(Min)); }
+		if (ControlObj->TryGetNumberField(TEXT("max"), Max)) { Slider->SetMaxValue(static_cast<float>(Max)); }
+		if (ControlObj->TryGetNumberField(TEXT("value"), Value)) { Slider->SetValue(static_cast<float>(Value)); }
+	}
+	else if (USpinBox* Spin = Cast<USpinBox>(Widget))
+	{
+		double Value = 0.0, Min = 0.0, Max = 0.0;
+		if (ControlObj->TryGetNumberField(TEXT("min"), Min)) { Spin->SetMinValue(static_cast<float>(Min)); }
+		if (ControlObj->TryGetNumberField(TEXT("max"), Max)) { Spin->SetMaxValue(static_cast<float>(Max)); }
+		if (ControlObj->TryGetNumberField(TEXT("value"), Value)) { Spin->SetValue(static_cast<float>(Value)); }
 	}
 	return true;
 }

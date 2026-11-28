@@ -6,7 +6,7 @@
  * returns a plain object. The whole "runtime" is a pure data constructor, so `tsx -> IR` is a
  * pure function of the source and diffs byte for byte.
  *
- * What guarantees correctness: `JSX.IntrinsicElements` (jsx.d.ts) is the whitelist. A tag UMG
+ * What guarantees correctness: `JSX.IntrinsicElements` (below) is the whitelist. A tag UMG
  * cannot bake, or a prop the baker rejects, is a TypeScript compile error instead of a bake
  * failure.
  *
@@ -15,12 +15,38 @@
  * DOM global `Text`), which silently bypasses the whitelist. The IR keeps the real UMG class
  * names, and the node shape matches TSX2UMGBuilder.cpp exactly:
  *
- *   widget     = { type, name, style?, brush?, text?, variable?, children?: childEntry[] }
+ *   widget     = { type, name, style?, brush?, text?, control?, variable?, children?: childEntry[] }
  *   childEntry = { slot?, widget }
  *   root       = widget                      (no slot: it fills the page)
+ *
+ * `control` holds the per-widget scalar properties that are not visual style and not text:
+ * percent for a progress bar, value/min/max for a slider, index for a switcher, padding for a
+ * border, and so on. CONTROL_SPECS below is the single table that decides which prop lands on
+ * which key, so the C++ side knows exactly what to expect.
  */
 
-export type Tag = 'canvas' | 'vbox' | 'hbox' | 'overlay' | 'sizebox' | 'button' | 'image' | 'text' | 'spacer';
+export type Tag =
+	| 'canvas'
+	| 'vbox'
+	| 'hbox'
+	| 'overlay'
+	| 'sizebox'
+	| 'scalebox'
+	| 'border'
+	| 'grid'
+	| 'uniformgrid'
+	| 'wrap'
+	| 'scroll'
+	| 'switcher'
+	| 'button'
+	| 'image'
+	| 'text'
+	| 'richtext'
+	| 'progress'
+	| 'checkbox'
+	| 'slider'
+	| 'spinbox'
+	| 'spacer';
 
 /** Exactly the classes TSX2UMGBuilder::ResolveWidgetClass knows. Anything else must be added there first. */
 export type NodeType =
@@ -29,9 +55,21 @@ export type NodeType =
 	| 'HorizontalBox'
 	| 'Overlay'
 	| 'SizeBox'
+	| 'ScaleBox'
+	| 'Border'
+	| 'GridPanel'
+	| 'UniformGridPanel'
+	| 'WrapBox'
+	| 'ScrollBox'
+	| 'WidgetSwitcher'
 	| 'Button'
 	| 'Image'
 	| 'TextBlock'
+	| 'RichTextBlock'
+	| 'ProgressBar'
+	| 'CheckBox'
+	| 'Slider'
+	| 'SpinBox'
 	| 'Spacer';
 
 /** The single mapping point between author-facing tags and UMG class names. */
@@ -41,9 +79,21 @@ export const TAG_TO_TYPE: Record<Tag, NodeType> = {
 	hbox: 'HorizontalBox',
 	overlay: 'Overlay',
 	sizebox: 'SizeBox',
+	scalebox: 'ScaleBox',
+	border: 'Border',
+	grid: 'GridPanel',
+	uniformgrid: 'UniformGridPanel',
+	wrap: 'WrapBox',
+	scroll: 'ScrollBox',
+	switcher: 'WidgetSwitcher',
 	button: 'Button',
 	image: 'Image',
 	text: 'TextBlock',
+	richtext: 'RichTextBlock',
+	progress: 'ProgressBar',
+	checkbox: 'CheckBox',
+	slider: 'Slider',
+	spinbox: 'SpinBox',
 	spacer: 'Spacer',
 };
 
@@ -61,7 +111,7 @@ export interface CanvasSlot {
 	z?: number;
 }
 
-/** Box slot: how a child behaves inside vbox / hbox / overlay. */
+/** Box slot: how a child behaves inside vbox / hbox / overlay / content widgets. */
 export interface BoxSlot {
 	/** [Left, Top, Right, Bottom] padding in design pixels. */
 	padding?: [number, number, number, number];
@@ -69,13 +119,36 @@ export interface BoxSlot {
 	align?: 'start' | 'center' | 'end' | 'fill';
 	/** Main-axis alignment override. */
 	vAlign?: 'start' | 'center' | 'end' | 'fill';
-	/** 'auto' sizes to content, 'fill' takes the leftover space. */
+	/** 'auto' sizes to content, 'fill' takes the leftover space. Only vbox/hbox honour it. */
 	size?: 'auto' | 'fill';
 	/** Weight used when size is 'fill'. */
 	fillWeight?: number;
 }
 
-export type Slot = CanvasSlot & BoxSlot;
+/** GridPanel slot: explicit cell placement (UGridSlot). */
+export interface GridSlotFields {
+	row?: number;
+	column?: number;
+	layer?: number;
+	rowSpan?: number;
+	columnSpan?: number;
+}
+
+/** UniformGridPanel slot: cells are filled in order, row/column are optional overrides. */
+export interface UniformGridSlotFields {
+	row?: number;
+	column?: number;
+}
+
+/** WrapBox slot: per-child wrapping behaviour (UWrapBoxSlot). */
+export interface WrapSlotFields {
+	/** Take the remaining space on the line. */
+	fill?: boolean;
+	/** Fill when the line has less than this many pixels left. */
+	fillSpanWhenLessThan?: number;
+}
+
+export type Slot = CanvasSlot & BoxSlot & GridSlotFields & UniformGridSlotFields & WrapSlotFields;
 
 export interface CommonProps {
 	/** Widget name in the blueprint; also the variable name when `variable` is true. */
@@ -128,12 +201,114 @@ export interface ButtonProps extends CommonProps {
 
 export type SpacerProps = CommonProps;
 
+/** Border: one child plus its own brush / padding / content alignment (UBorderSlot). */
+export interface BorderProps extends CommonProps {
+	children?: unknown;
+	/** Imported texture asset name, painted as the border brush. */
+	src?: string;
+	/** Stretch (default), 9-slice box, or 9-slice border. */
+	drawAs?: 'image' | 'box' | 'border';
+	/** [Left, Top, Right, Bottom] slice margins for box/border. */
+	margin?: [number, number, number, number];
+	/** The border's own padding (distinct from `slot.padding`, which belongs to the parent). */
+	padding?: number | [number, number, number, number];
+	/** Content alignment inside the border. */
+	halign?: 'left' | 'center' | 'right';
+	/** Content alignment inside the border. */
+	valign?: 'top' | 'center' | 'bottom';
+}
+
+/** GridPanel: children place themselves with slot.row / slot.column / slot.layer. */
+export interface GridProps extends CommonProps {
+	children?: unknown;
+}
+
+/** UniformGridPanel: cells flow row by row; slot.row / slot.column override the position. */
+export interface UniformGridProps extends CommonProps {
+	children?: unknown;
+	/** Gap between cells, applies to all four edges. */
+	slotPadding?: number;
+	/** Minimum cell width before the columns are recomputed. */
+	minSlotWidth?: number;
+	/** Minimum cell height before the rows are recomputed. */
+	minSlotHeight?: number;
+}
+
+/** WrapBox: children flow left to right and wrap to a new line. */
+export interface WrapProps extends CommonProps {
+	children?: unknown;
+	/** [X, Y] gap between wrapped items. */
+	innerPadding?: [number, number];
+}
+
+/** ScrollBox: one child, scrolls along its orientation. */
+export interface ScrollProps extends CommonProps {
+	children?: unknown;
+	orientation?: 'vertical' | 'horizontal';
+}
+
+/** WidgetSwitcher: children stack; `index` selects the visible one. */
+export interface SwitcherProps extends CommonProps {
+	children?: unknown;
+	/** Active child index, 0-based. */
+	index?: number;
+}
+
+/** ScaleBox: one child, scaled to fit or to a user scale. */
+export interface ScaleBoxProps extends CommonProps {
+	children?: unknown;
+	stretch?: 'none' | 'fill' | 'scaleToFit' | 'scaleToFitX' | 'scaleToFitY' | 'scaleToFill' | 'userSpecified';
+	/** Scale used when stretch is 'userSpecified'. */
+	userScale?: number;
+}
+
+export interface ProgressProps extends CommonProps {
+	/** 0..1 fill amount. */
+	percent?: number;
+	/** Hex fill color; defaults to the widget tint. */
+	fillColor?: string;
+}
+
+/** CheckBox: at most one child, used as the label next to the box. */
+export interface CheckBoxProps extends CommonProps {
+	children?: unknown;
+	checked?: boolean;
+}
+
+export interface SliderProps extends CommonProps {
+	value?: number;
+	min?: number;
+	max?: number;
+}
+
+export interface SpinBoxProps extends CommonProps {
+	value?: number;
+	min?: number;
+	max?: number;
+}
+
+export interface RichTextProps extends CommonProps {
+	/** Literal text. Inline markup (`<red>..</red>`) needs a style row set and is out of scope. */
+	text?: string;
+	textKey?: string;
+	ns?: string;
+	size?: number;
+	/**
+	 * Imported font asset. Strongly recommended: a URichTextBlock with no style row set has no
+	 * Slate fallback face, so text without a real font renders as one missing-glyph box per
+	 * character instead of silently using the engine default.
+	 */
+	font?: string;
+	justify?: 'left' | 'center' | 'right';
+}
+
 export interface WidgetNode {
 	type: NodeType;
 	name: string;
 	style?: Record<string, unknown>;
 	brush?: Record<string, unknown>;
 	text?: Record<string, unknown>;
+	control?: Record<string, unknown>;
 	variable?: boolean;
 	children?: ChildEntry[];
 }
@@ -145,6 +320,52 @@ export interface ChildEntry {
 }
 
 type AnyProps = Record<string, unknown>;
+type ControlKind = 'number' | 'bool' | 'string' | 'vec2' | 'vec4';
+
+/**
+ * Per-widget scalar props. [jsx prop, IR key, kind]. Anything not listed here never reaches the
+ * IR, and check.ts rejects a `control` key that is not in this table for that widget type.
+ */
+export const CONTROL_SPECS: Partial<Record<NodeType, Array<[string, string, ControlKind]>>> = {
+	Border: [
+		['padding', 'padding', 'vec4'],
+		['halign', 'hAlign', 'string'],
+		['valign', 'vAlign', 'string'],
+	],
+	UniformGridPanel: [
+		['slotPadding', 'slotPadding', 'number'],
+		['minSlotWidth', 'minSlotWidth', 'number'],
+		['minSlotHeight', 'minSlotHeight', 'number'],
+	],
+	WrapBox: [['innerPadding', 'innerPadding', 'vec2']],
+	WidgetSwitcher: [['index', 'index', 'number']],
+	ScrollBox: [['orientation', 'orientation', 'string']],
+	ScaleBox: [
+		['stretch', 'stretch', 'string'],
+		['userScale', 'userScale', 'number'],
+	],
+	ProgressBar: [
+		['percent', 'percent', 'number'],
+		['fillColor', 'fillColor', 'string'],
+	],
+	CheckBox: [['checked', 'checked', 'bool']],
+	Slider: [
+		['value', 'value', 'number'],
+		['min', 'min', 'number'],
+		['max', 'max', 'number'],
+	],
+	SpinBox: [
+		['value', 'value', 'number'],
+		['min', 'min', 'number'],
+		['max', 'max', 'number'],
+	],
+};
+
+/** Prop names that carry a brush on a widget whose class can already hold one. */
+const BRUSH_TYPES: NodeType[] = ['Image', 'Border'];
+
+/** Widget types whose `text` block is meaningful. */
+const TEXT_TYPES: NodeType[] = ['TextBlock', 'RichTextBlock'];
 
 function toSlot(props: AnyProps): Record<string, unknown> | undefined {
 	const raw = props.slot;
@@ -181,7 +402,7 @@ function toStyle(props: AnyProps): Record<string, unknown> | undefined {
 }
 
 function toBrush(type: NodeType, props: AnyProps): Record<string, unknown> | undefined {
-	if (type !== 'Image') {
+	if (!BRUSH_TYPES.includes(type)) {
 		return undefined;
 	}
 	const brush: AnyProps = {};
@@ -192,7 +413,7 @@ function toBrush(type: NodeType, props: AnyProps): Record<string, unknown> | und
 }
 
 function toText(type: NodeType, props: AnyProps): Record<string, unknown> | undefined {
-	if (type !== 'TextBlock') {
+	if (!TEXT_TYPES.includes(type)) {
 		return undefined;
 	}
 	const text: AnyProps = {};
@@ -204,6 +425,27 @@ function toText(type: NodeType, props: AnyProps): Record<string, unknown> | unde
 	if (typeof props.typeface === 'string') text.typeface = props.typeface;
 	if (typeof props.justify === 'string') text.justify = props.justify;
 	return Object.keys(text).length ? text : undefined;
+}
+
+function toControl(type: NodeType, props: AnyProps): Record<string, unknown> | undefined {
+	const spec = CONTROL_SPECS[type];
+	if (!spec) {
+		return undefined;
+	}
+	const control: AnyProps = {};
+	for (const [prop, key, kind] of spec) {
+		const value = props[prop];
+		if (value === undefined) continue;
+		const valid =
+			(kind === 'number' && typeof value === 'number') ||
+			(kind === 'bool' && typeof value === 'boolean') ||
+			(kind === 'string' && typeof value === 'string') ||
+			(kind === 'vec2' && Array.isArray(value) && value.length === 2) ||
+			(kind === 'vec4' && Array.isArray(value) && value.length === 4);
+		if (!valid) continue;
+		control[key] = Array.isArray(value) ? [...value] : value;
+	}
+	return Object.keys(control).length ? control : undefined;
 }
 
 function flattenChildren(children: unknown, out: ChildEntry[]): void {
@@ -246,6 +488,8 @@ export function jsx(tag: Tag, props: AnyProps, key?: string): ChildEntry {
 	if (brush) widget.brush = brush;
 	const text = toText(type, props);
 	if (text) widget.text = text;
+	const control = toControl(type, props);
+	if (control) widget.control = control;
 	if (props.variable === true) widget.variable = true;
 
 	const children: ChildEntry[] = [];
@@ -283,12 +527,36 @@ export namespace JSX {
 		overlay: ContainerProps;
 		/** SizeBox — constrains the wrapped child. */
 		sizebox: ContainerProps;
+		/** ScaleBox — scales the wrapped child (EStretch). */
+		scalebox: ScaleBoxProps;
+		/** Border — one child with a brush, its own padding and content alignment. */
+		border: BorderProps;
+		/** GridPanel — explicit row/column/layer placement per child. */
+		grid: GridProps;
+		/** UniformGridPanel — cells equal size, flow row by row. */
+		uniformgrid: UniformGridProps;
+		/** WrapBox — children flow and wrap to the next line. */
+		wrap: WrapProps;
+		/** ScrollBox — one child, scrollable. */
+		scroll: ScrollProps;
+		/** WidgetSwitcher — children stack, `index` picks the visible one. */
+		switcher: SwitcherProps;
 		/** Button — no events; gameplay binds by widget name. At most one child. */
 		button: ButtonProps;
 		/** Image — texture from the assets manifest, stretch / box / border. */
 		image: ImageProps;
 		/** TextBlock — static or localizable string with an imported font. */
 		text: TextProps;
+		/** RichTextBlock — plain text for now; inline markup needs a style row set. */
+		richtext: RichTextProps;
+		/** ProgressBar — a 0..1 fill bar. */
+		progress: ProgressProps;
+		/** CheckBox — at most one child used as its label. */
+		checkbox: CheckBoxProps;
+		/** Slider — a horizontal value slider. */
+		slider: SliderProps;
+		/** SpinBox — a numeric field with spin buttons. */
+		spinbox: SpinBoxProps;
 		/** Spacer — fixed-size gap inside a box. */
 		spacer: SpacerProps;
 	}
