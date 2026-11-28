@@ -68,3 +68,35 @@ describe('check mirrors the baker', () => {
 		expect(codes(checkIr(ir))).toContain('E_IR_SCHEMA');
 	});
 });
+
+describe('check/brush nine-slice', () => {
+	/** Replace the base page child with an Image that carries the given brush. */
+	function imagePage(brush: Record<string, unknown>): UmgIr {
+		const ir = base();
+		ir.root.children = [
+			{ slot: { anchors: [0, 0, 1, 1] }, widget: { type: "Image", name: "A", brush: brush as never } },
+		];
+		return ir;
+	}
+
+	test("accepts a box brush with fractional margins", () => {
+		expect(checkIr(imagePage({ image: "T_Card", drawAs: "box", margin: [0.25, 0.25, 0.25, 0.25] }))).toEqual([]);
+	});
+
+	test("rejects pixel-looking margins, which saturate Slate's UV math", () => {
+		expect(codes(checkIr(imagePage({ image: "T_Card", drawAs: "box", margin: [16, 16, 16, 16] })))).toContain("E_IR_SCHEMA");
+	});
+
+	test("requires a margin when drawAs slices", () => {
+		expect(codes(checkIr(imagePage({ image: "T_Card", drawAs: "box" })))).toContain("E_IR_SCHEMA");
+	});
+
+	test("rejects a slice sheet that leaves no middle", () => {
+		expect(codes(checkIr(imagePage({ image: "T_Card", drawAs: "box", margin: [0.6, 0.25, 0.5, 0.25] })))).toContain("E_IR_SCHEMA");
+	});
+
+	test("only warns about drawAs=border, which the web preview cannot tint", () => {
+		const issues = checkIr(imagePage({ image: "T_Card", drawAs: "border", margin: [0.25, 0.25, 0.25, 0.25] }));
+		expect(codes(issues)).toEqual(["W_IR_SCHEMA"]);
+	});
+});

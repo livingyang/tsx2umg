@@ -100,6 +100,27 @@
 		},
 		{
 			"engine": "4.27",
+			"slug": "nine-slice",
+			"title": "NineSlice",
+			"web": "4.27/nine-slice/web.png",
+			"umg": "4.27/nine-slice/umg.png",
+			"design": [
+				980,
+				320
+			],
+			"widgets": 6,
+			"component": false,
+			"metric": {
+				"width": 980,
+				"height": 320,
+				"mean": 0.34409757653061224,
+				"over": 0.6957908163265306,
+				"threshold": 8
+			},
+			"gaps": []
+		},
+		{
+			"engine": "4.27",
 			"slug": "stat-card",
 			"title": "StatCard",
 			"web": "4.27/stat-card/web.png",
@@ -258,6 +279,27 @@
 				"文字基线比 web 低 1–4px，差异图里能看到字形双影",
 				"按钮与背景渐变已经对齐（同点位 ≤2/255），这里不必再查"
 			]
+		},
+		{
+			"engine": "5.7",
+			"slug": "nine-slice",
+			"title": "NineSlice",
+			"web": "5.7/nine-slice/web.png",
+			"umg": "5.7/nine-slice/umg.png",
+			"design": [
+				980,
+				320
+			],
+			"widgets": 6,
+			"component": false,
+			"metric": {
+				"width": 980,
+				"height": 320,
+				"mean": 0.344109268707483,
+				"over": 0.6957908163265306,
+				"threshold": 8
+			},
+			"gaps": []
 		},
 		{
 			"engine": "5.7",

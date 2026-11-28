@@ -163,9 +163,17 @@ async function cmdCheck(options: Options): Promise<number> {
 	console.log('type check: ok');
 
 	const { issues } = await prepareIr(source);
-	if (issues.length) {
-		console.error(`ir: ${issues.length} issue(s)`);
-		printIssues(issues);
+	// `W_` codes are advisory: the IR is still bakeable, the pipeline just cannot hold the web
+	// preview to the same pixels (nine-slice `border` has no tintable CSS equivalent).
+	const warnings = issues.filter((issue) => issue.code.startsWith('W_'));
+	const errors = issues.filter((issue) => !issue.code.startsWith('W_'));
+	if (warnings.length) {
+		console.log(`ir: ${warnings.length} warning(s)`);
+		printIssues(warnings);
+	}
+	if (errors.length) {
+		console.error(`ir: ${errors.length} issue(s)`);
+		printIssues(errors);
 		return 2;
 	}
 	console.log('ir: ok');
@@ -402,6 +410,7 @@ const ACCEPT_PAGES: Array<{ file: string; component?: boolean }> = [
 	{ file: 'examples/main-menu.umg.tsx' },
 	{ file: 'examples/anchor-probe.umg.tsx' },
 	{ file: 'examples/text-probe.umg.tsx' },
+	{ file: 'examples/nine-slice.umg.tsx' },
 	{ file: 'examples/components/stat-card.umg.tsx', component: true },
 	{ file: 'examples/components/stat-pair.umg.tsx', component: true },
 ];

@@ -77,8 +77,6 @@ export default definePage({
 					<border
 						name="Border_Image"
 						src="T_Bg"
-						drawAs="box"
-						margin={[24, 24, 24, 24]}
 						padding={8}
 						halign="center"
 						valign="center"

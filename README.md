@@ -73,7 +73,7 @@ bun run shot /Game/Generated/UI/WBP_MainMenu --out build/shots/4.27/umg_main-men
 bun src/cli.ts verify examples/main-menu.umg.tsx --assets build/assets.json   # check → ir → preview → bake → 两张图
 bun src/cli.ts verify examples/components/stat-card.umg.tsx --component        # 组件页：/Game/Generated/UI/Components
 bun run site                       # build/shots → docs/ = the Pages site (Web vs UMG comparison)
-bun run accept                     # 五页重出 + 重建站点 + 对比基线门禁（exit 2 = 布局回归）
+bun run accept                     # 八页重出 + 重建站点 + 对比基线门禁（exit 2 = 布局回归）
 bun run site:check                 # 只查已提交的 docs/（无引擎，CI 用）
 ```
 
@@ -133,4 +133,5 @@ Pick up from [docs/HANDOFF.md](docs/HANDOFF.md) — it lists exact commands, eng
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [PROVENANCE.md](docs/PROVENANCE.md) for the history of this repository.
+
 

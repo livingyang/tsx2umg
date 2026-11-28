@@ -11,14 +11,21 @@
  * would start disagreeing with Slate in ways that hide real bake bugs.
  */
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { ChildEntry, WidgetNode } from './jsx-runtime.ts';
 import type { UmgIr } from './page.ts';
+import { decodePng } from './png.ts';
 
 export type AssetMap = Record<string, string>;
+
+/** Pixel size of an image asset, read from its file so the nine-slice can emit exact pixels. */
+export type AssetSizes = Record<string, { w: number; h: number }>;
 
 /** Everything the renderer needs besides the IR itself. */
 export interface RenderContext {
 	assets: AssetMap;
+	assetSizes: AssetSizes;
 	/** Component roots by page name, so `<wbp ref>` renders the real subtree instead of a stub. */
 	components: Record<string, WidgetNode>;
 }
@@ -262,6 +269,10 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string, ctx: RenderC
 			// `data-asset` is the hook assetCss paints: a border with a src gets the texture, a
 			// border without one keeps its flat brush color.
 			const assetAttr = asset ? ` data-asset="${escapeHtml(asset)}"` : '';
+			const slice = nineSlice(widget, ctx.assetSizes);
+			if (slice) {
+				return `<div${assetAttr} class="${slice.cls}" style="${slice.vars}display:flex;align-items:${align};justify-content:${justify};width:100%;height:100%;box-sizing:border-box;padding:${padding[1]}px ${padding[2]}px ${padding[3]}px ${padding[0]}px;background-color:${slice.fill};${extra}">${renderChildren(widget, ctx)}</div>`;
+			}
 			return `<div${assetAttr} style="display:flex;align-items:${align};justify-content:${justify};width:100%;height:100%;box-sizing:border-box;padding:${padding[1]}px ${padding[2]}px ${padding[3]}px ${padding[0]}px;background-repeat:no-repeat;background-size:100% 100%;background-color:${bg ?? '#FFFFFF22'};${extra}">${renderChildren(widget, ctx)}</div>`;
 		}
 		case 'GridPanel': {
@@ -366,6 +377,13 @@ function renderWidgetInner(widget: WidgetNode, widgetStyle: string, ctx: RenderC
 		case 'Image': {
 			const src = (widget.brush?.image as string | undefined) ?? '';
 			const tintColor = cssColor(widget.style?.color as string | undefined);
+			const slice = nineSlice(widget, ctx.assetSizes);
+			if (slice) {
+				return `<div data-asset="${escapeHtml(src)}" class="${slice.cls}" style="${slice.vars}width:100%;height:100%;background-color:${slice.fill};${extra}"></div>`;
+			}
+			// Slate multiplies the tint into the texture; a plain stretch has no slice sheet to do
+			// that with, so it keeps the texture's own colours. `drawAs="box"` above is the path that
+			// carries a tint faithfully.
 			return `<div data-asset="${escapeHtml(src)}" style="width:100%;height:100%;background-repeat:no-repeat;background-size:100% 100%;background-color:${tintColor ?? 'transparent'};${extra}"></div>`;
 		}
 		case 'TextBlock':
@@ -471,9 +489,90 @@ function assetCss(assets: AssetMap): string {
 		.map(([name, url]) => `@font-face{font-family:"asset-${name}";src:url("${url}");font-display:block;}`);
 	const images = Object.entries(assets)
 		.filter(([, url]) => !fontExt.test(url))
-		.map(([name, url]) => `[data-asset="${escapeHtml(name)}"]{background-image:url("${url}");}`);
+		.map(
+			([name, url]) =>
+				`[data-asset="${escapeHtml(name)}"]{background-image:url("${url}");--ni:url("${url}");}`,
+		);
 	return [...faces, ...images].join('\n');
 }
+
+/**
+ * Read the pixel size of each image asset so the nine-slice can emit real source pixels.
+ * Assets are `pathToFileURL()` URLs for local files; anything else (a remote URL, a font) is
+ * skipped and the slice falls back to percentages.
+ */
+function readAssetSizes(assets: AssetMap): AssetSizes {
+	const sizes: AssetSizes = {};
+	const fontExt = /\.(ttf|otf|woff2?)(?:$|\?)/i;
+	for (const [name, url] of Object.entries(assets)) {
+		if (fontExt.test(url) || !url.startsWith('file://')) continue;
+		try {
+			const file = fileURLToPath(url);
+			const png = decodePng(readFileSync(file));
+			sizes[name] = { w: png.width, h: png.height };
+		} catch {
+			// A failed read only costs the exact corner; the preview still renders.
+		}
+	}
+	return sizes;
+}
+
+/**
+ * Slate's `Box` draw type is a nine-slice whose slice sheet is `FSlateBrush::Margin`, a **fraction
+ * of the texture** (0–1) rather than pixels. Measured on 4.27 (examples/nine-slice.umg.tsx):
+ * `0.25` on a 64px texture draws a 16px corner, and the corner stays 16px no matter how large the
+ * widget is — the fraction is resolved against the *texture*, not against the widget.
+ *
+ * CSS has no way to nine-slice a *tinted* background, so the brush colour is painted as
+ * `background-color` and the nine-slice becomes a mask (Chromium/WebKit): the mask carries the
+ * geometry, the colour stays exact. Slices are emitted in texture pixels — CSS `border-image-slice`
+ * numbers are source pixels — so they shrink and grow exactly like Slate's.
+ *
+ * `border` (centre omitted) is not reproduced: `border-image` without `fill` cannot be tinted, and
+ * UMG's own `border` slices tile, so the two never agree pixel for pixel.
+ */
+function nineSlice(widget: WidgetNode, sizes: AssetSizes): { cls: string; vars: string; fill: string } | undefined {
+	const brush = widget.brush ?? {};
+	const margin = brush.margin as number[] | undefined;
+	if (brush.drawAs !== 'box' || !Array.isArray(margin) || margin.length !== 4) return undefined;
+	const size = sizes[String(brush.image ?? '')];
+	// `border-image-slice` numbers are source pixels, so resolve the fractions against the texture
+	// here (left/right from the width, top/bottom from the height, exactly like Slate). Without a
+	// readable size the percentages carry the same proportions, just not the exact corner.
+	const slices = margin.map((value, index) => {
+		const fraction = Number(value);
+		if (!size) return `${Math.round(fraction * 1000) / 10}%`;
+		const side = index === 0 || index === 2 ? size.w : size.h;
+		return `${Math.max(0, Math.round(fraction * side))}`;
+	});
+	const widths = margin.map((value, index) => {
+		const fraction = Number(value);
+		if (!size) return `${Math.round(fraction * 1000) / 10}%`;
+		const side = index === 0 || index === 2 ? size.w : size.h;
+		return `${Math.max(0, Math.round(fraction * side))}px`;
+	});
+	const tint = cssColor(widget.style?.color as string | undefined);
+	return {
+		cls: 'nslice',
+		vars: `--ns:${slices.join(' ')};--nw:${widths.join(' ')};`,
+		fill: tint ?? '#FFFFFF',
+	};
+}
+
+const NINE_SLICE_CSS = `
+  /* nine-slice, Slate Box semantics: the slice sheet is a fraction of the texture, the corners are
+     drawn at that texture size and the edges + centre stretch. The mask carries the shape so the
+     brush tint (background-color) stays exact. */
+  [data-asset].nslice { box-sizing: border-box; background-image: none; background-repeat: no-repeat;
+    -webkit-mask-box-image-source: var(--ni);
+    -webkit-mask-box-image-slice: var(--ns) fill;
+    -webkit-mask-box-image-width: var(--nw);
+    -webkit-mask-box-image-repeat: stretch; }
+  @supports not (-webkit-mask-box-image-source: none) {
+    [data-asset].nslice { border-style: solid; border-width: var(--nw); background: none;
+      border-image-source: var(--ni); border-image-slice: var(--ns) fill; border-image-repeat: stretch; }
+  }
+`;
 
 export interface RenderOptions {
 	/**
@@ -499,7 +598,7 @@ export function renderHtml(
 ): string {
 	const showHud = options.hud !== false;
 	const centered = options.capture !== true;
-	const ctx: RenderContext = { assets, components };
+	const ctx: RenderContext = { assets, assetSizes: readAssetSizes(assets), components };
 	const [width, height] = ir.design;
 	const body = renderEntry({ widget: ir.root }, undefined, 0, ctx);
 	return `<!doctype html>
@@ -514,6 +613,7 @@ export function renderHtml(
   #stage { position: relative; width: ${width}px; height: ${height}px; overflow: hidden; background: #000; box-shadow: 0 0 0 1px #2a2a33; }
   #hud { position: fixed; left: 12px; bottom: 10px; font: 12px/1.4 ui-monospace, monospace; color: #7a7a86; }
 ${assetCss(assets)}
+${NINE_SLICE_CSS}
 </style>
 </head>
 <body>
@@ -523,3 +623,4 @@ ${showHud ? `<div id="hud">${escapeHtml(ir.name)} · ${width}×${height} · ${ir
 </html>
 `;
 }
+

@@ -16,6 +16,10 @@
 			"mean": 1.48,
 			"over": 1.31
 		},
+		"4.27/nine-slice": {
+			"mean": 0.34,
+			"over": 0.7
+		},
 		"4.27/stat-card": {
 			"mean": 9.9,
 			"over": 8.56
@@ -43,6 +47,10 @@
 		"5.7/main-menu": {
 			"mean": 1.48,
 			"over": 1.31
+		},
+		"5.7/nine-slice": {
+			"mean": 0.34,
+			"over": 0.7
 		},
 		"5.7/stat-card": {
 			"mean": 9.9,

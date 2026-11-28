@@ -212,6 +212,56 @@ function checkWidget(widget: WidgetNode, parentType: string | undefined, sibling
 		issues.push({ code: 'E_IR_SCHEMA', path, message: `'brush' is only valid on <image>/<border>, got ${widget.type}` });
 	}
 
+	if (widget.brush?.drawAs !== undefined) {
+		const drawAs = widget.brush.drawAs;
+		if (drawAs !== 'image' && drawAs !== 'box' && drawAs !== 'border') {
+			issues.push({
+				code: 'E_IR_SCHEMA',
+				path,
+				message: `brush drawAs must be 'image' | 'box' | 'border', got ${String(drawAs)}`,
+			});
+		}
+		if ((drawAs === 'box' || drawAs === 'border') && !Array.isArray(widget.brush.margin)) {
+			issues.push({
+				code: 'E_IR_SCHEMA',
+				path,
+				message: `brush drawAs="${drawAs}" needs margin=[left, top, right, bottom] (fractions of the texture, 0-1)`,
+			});
+		}
+		if (drawAs === 'border') {
+			issues.push({
+				code: 'W_IR_SCHEMA',
+				path,
+				message: 'drawAs="border" leaves the middle empty and cannot be tinted in the web preview; author cards as drawAs="box"',
+			});
+		}
+	}
+
+	if (Array.isArray(widget.brush?.margin)) {
+		const margin = widget.brush.margin;
+		// Slate feeds FSlateBrush::Margin into the 9-slice UV math directly, so the numbers are
+		// fractions of the texture, not pixels.
+		if (margin.length !== 4 || margin.some((value) => !Number.isFinite(Number(value)))) {
+			issues.push({ code: 'E_IR_SCHEMA', path, message: 'brush margin must be 4 numbers' });
+		} else {
+			const values = margin.map(Number) as [number, number, number, number];
+			if (values.some((value) => value < 0 || value >= 1)) {
+				issues.push({
+					code: 'E_IR_SCHEMA',
+					path,
+					message: `brush margin values are fractions of the texture and must be in [0, 1); got ${values.join(', ')}`,
+				});
+			}
+			if (values[0] + values[2] >= 1 || values[1] + values[3] >= 1) {
+				issues.push({
+					code: 'E_IR_SCHEMA',
+					path,
+					message: `brush margin left+right and top+bottom must stay under 1 (a 0-size slice sheet collapses); got ${values.join(', ')}`,
+				});
+			}
+		}
+	}
+
 	if (SINGLE_CONTAINERS.has(widget.type) && widget.children && widget.children.length > 1) {
 		issues.push({ code: 'E_IR_SCHEMA', path, message: `${widget.type} accepts at most 1 child, got ${widget.children.length}` });
 	}

@@ -218,7 +218,7 @@ export default (
     <Img
       name="Img_Bg"
       slot={{ anchors: "stretch", z: 0 }}
-      brush={{ image: "T_MainBg", drawAs: "box", margin: [24, 24, 24, 24] }}
+      brush={{ image: "T_MainBg", drawAs: "box", margin: [0.125, 0.125, 0.125, 0.125] }}
     />
     <VBox name="VBox_Menu" slot={{ anchors: "center", autoSize: true, padding: 24 }}>
       <Text
@@ -344,7 +344,7 @@ export default (
     "children": [{
       "slot": { "anchors": [0,0,1,1], "offsets": [0,0,0,0], "z": 0 },
       "widget": { "type": "Image", "name": "Img_Bg",
-                  "brush": { "image": "T_MainBg", "drawAs": "box", "margin": [24,24,24,24] } }
+                  "brush": { "image": "T_MainBg", "drawAs": "box", "margin": [0.125,0.125,0.125,0.125] } }
     }, {
       "slot": { "anchors": [0.5,0.5], "alignment": [0.5,0.5], "autoSize": true },
       "widget": { "type": "VerticalBox", "name": "VBox_Menu" }
@@ -382,7 +382,7 @@ export default (
 | `name` | UE 对象名，全局唯一，`^[A-Za-z][A-Za-z0-9_]*$`；重复即 `E_IR_NAME` |
 | `slot` | 由父容器类型决定（见下表），根节点无 slot |
 | `style` | 通用样式：`color`(`#RRGGBB`/`#RRGGBBAA`)、`opacity`(0–1)、`padding`([t,r,b,l])、`visible` |
-| `brush` | 仅 `Image`/`Button`：`{image, drawAs:"image"|"box"|"border", margin:[t,r,b,l], tint, size:[w,h]}` |
+| `brush` | 仅 `Image`/`Button`：`{image, drawAs:"image"|"box"|"border", margin:[t,r,b,l], tint, size:[w,h]}`。`margin` 是**纹理比例（0–1）**，不是像素 |
 | `text` | 仅 `TextBlock`：`{key, default, size, typeface:"Regular"|"Bold"|"Italic"|"Light", color, justify:"left"|"center"|"right", lineHeight?, wrapWidth?}` |
 | `children` | 容器才有；`Button` 只允许 0 或 1 个 |
 
@@ -456,11 +456,30 @@ Slot 归属（**写错父容器 = 编译失败，不是忽略**）：
 | `anchors` / `offsets` / `alignment` / `autoSize` | `UCanvasPanelSlot::SetLayout(FAnchorData)`（5.7 已核实；`FAnchorData` 装齐 Offsets/Anchors/Alignment/bAutoSize） | 必须先 `AddChild` 拿到 Slot 再设值；`autoSize=true` 时 offsets 会被忽略；`ZOrder` 单独 `SetZOrder` |
 | `size: fill` | `UBoxSlot::SetSize(FSlateChildSize(ESlateSizeRule::Fill))` | `Fill` 的 `Value`（权重）与 CSS `flex-grow` 不是一回事，默认 1 |
 | `padding` | Slot 的 `Padding`（`FMargin`） | 属于父 Slot，不是子控件 |
-| `brush` | `FSlateBrush`（`ImageSize`、`Margin` 九宫格、`TintColor`、`DrawAs`） | 九宫格靠 brush `Margin`，**不是**纹理导入设置 |
+| `brush` | `FSlateBrush`（`ImageSize`、`Margin` 九宫格、`TintColor`、`DrawAs`） | 九宫格靠 brush `Margin`，**不是**纹理导入设置；`Margin` 是**纹理比例**（0–1），写 16 会被当成 16 倍 UV 直接糊满（见 §7.2.1） |
 | `font` | `FSlateFontInfo(FontObject=FontFace, Size, TypefaceFontName)` | 中文字体不要做 Offline 复合字体（字符集爆炸），用 Runtime 类型 |
 | `text` | `SetText(FText)`，用 `NSLOCTEXT` 生成 | 直接 `FromString` 会丢本地化能力 |
 | `enabled` | `UWidget::SetIsEnabled` | 与 `Visibility` 不等价，别混 |
 | `opacity` | `SetRenderOpacity` | 容器上会整体乘算，注意叠加 |
+
+#### 7.2.1 九宫格（`drawAs: "box"`）：margin 是纹理比例，不是像素
+
+`FSlateBrush::Margin` 喂给 Slate 的是 UV 运算的输入，所以它是**纹理比例**：一行 64px、四角 16px 的白图，正确写法是 `[0.25, 0.25, 0.25, 0.25]`。写 `[16,16,16,16]` 会被当成 16 倍 UV，四个角直接糊满整块、中间那片乘 0 消失（烘焙不报错，成图才是证据）。实测（4.27 与 5.7 一致）：
+
+| 写法 | 200×200 上的角 | 中间 |
+|---|---|---|
+| `[0.25×4]` | 16px（正好是纹理角像素） | 有填充 |
+| `[16×4]` | 糊满，只剩 1px 描边 | 无 |
+| `[4×4]`（原以为像素） | 21px 且随尺寸漂移 | 无 |
+
+两条由此得出的结论：
+
+1. **角尺寸 = 比例 × 纹理边像素，且不随控件尺寸缩放**——大卡片和小按钮用同一张 64px 图，角都是 16px。
+2. **纯色不要走九宫格**：`drawAs:"box"` 时颜色走 brush tint；一个只想要圆角纯色块的场景，直接给 `<border>` 一个纯色 brush 更省，作者在 TSX 里自己选（`<border>` 纯色 / `<image drawAs="box">` 九宫格）。
+
+Web 预览（`src/preview.ts`）按同一套语义渲染：CSS 没有"给透明底九宫格上色"的原生写法，所以颜色画成 `background-color`，九宫格画成 mask（`-webkit-mask-box-image-*`，Chromium/WebKit），切片值在渲染期按纹理像素换算（`border-image-slice` 的数字就是源图像素）。`examples/nine-slice.umg.tsx` 就是这个对照用例：一张白图 × 四种尺寸 × 四种颜色 + 一个旧拉伸对照，进 `accept` 基线且两引擎都是 **0.34/255、>8 阈值 0.70%**（对比：只有文字的 `text-probe` 是 3.12/1.96%，所以这 0.34 已经等于"角只有抗锯齿差"）。浏览器不支持 mask 的降级路径是 `border-image`（几何一致、但拿不到 tint）。
+
+`drawAs:"border"`（中间留空、Sides 平铺）没有对应的可上色 CSS 写法，`check` 对它只报 `W_IR_SCHEMA` 警告：能烘，但 Web 预览不会一致。
 
 ### 7.3 交互：蓝图不做逻辑
 
@@ -924,7 +943,7 @@ build/shots/<引擎>/{web,umg}_<slug>.png  →  docs/previews/<引擎>/<slug>/{w
 - 差异视图是**诊断**而不只是合格证：(a) 阈值框 0–64（默认 8）决定多少差异留下，改阈值立刻看到"红色区域"是抗锯齿噪声还是结构差异；(b) 逐列/逐行剖面画超阈像素计数，峰值那一行/列就是没对齐的控件；(c) 整体最优位移（±4 采样、480 宽下采样，常数与 `src/metrics.ts` 的 `bestShift()` 一致）告诉你"整页平移"还是"局部没对齐"。指标在浏览器里**实时算**（每通道平均 |Δ|、>阈像素占比），全分辨率、不做采样；构建时另算一份写进 `previews.json` 作为基线展示，两者应当一致（同一套算法在 Node 与浏览器各实现一次，`png.ts` 零依赖解码）。
 - 门禁：`bun src/cli.ts accept` 逐页重出（含 `--component` 组件页）→ 重建站点 → 按 `tools/tsx2umg/accept-baseline.json` 断言 `mean` 与 `over`，留 0.6/1.2 的容差吸收跨机器噪声，超限 exit 2。`--ci` 只查已提交的 `docs/`（manifest↔文件↔viewer、每页有基线、`.nojekyll`、无外链、体积上限），跑在 `ci.yml` 里。这就回答了 §12.3 里"要不要落 `metrics.json`"：**不给人看的报告**不落文件，给人看的是站点实时值；落盘的只有断言输入（基线）。
 - 已知差异写在页内（`gaps` 字段），`docs/*.md` 会被渲染成站内页并带导航，`pruneNested` 只清理过期产物、**永不删 `docs/*.md`**。只有**成对存在**的截图会被发布（单边截图直接跳过），上一次运行留下而本次已不存在的页面目录会被清理，`docs/` 不会带死链。
-- 当前五页实测（t=8，全分辨率，4.27 / 5.7 几乎同值）：`main-menu` 1.48/255·1.31%、`component-host` 6.66·5.19%、`controls-gallery` 6.74·6.98%、`stat-card` 9.90·8.56%、`stat-pair` 9.73·8.41%（残差集中在文字抗锯齿与 `checkbox/slider/spinbox` 的引擎皮肤；4.27 与 5.7 只差在小数第二位 → 残差是 web-vs-UMG 而非引擎漂移）。位移读数 `component-host` (8,4)、`controls-gallery` (0,4)、`main-menu` (0,0)，对齐后只降约 20%，倾向缩放/留白差而非纯平移，待核对 render target 与 DPI。
+- 当前八页实测（t=8，全分辨率，4.27 / 5.7 几乎同值）：`main-menu` 1.48/255·1.31%、`component-host` 6.66·5.19%、`controls-gallery` 6.74·6.98%、`stat-card` 9.90·8.56%、`stat-pair` 9.73·8.41%、`nine-slice` 0.34·0.70%、两个探针 `anchor-probe` 0.00·0.00% 与 `text-probe` 3.12·1.96%（残差集中在文字抗锯齿与 `checkbox/slider/spinbox` 的引擎皮肤；4.27 与 5.7 只差在小数第二位 → 残差是 web-vs-UMG 而非引擎漂移）。位移读数 `component-host` (8,4)、`controls-gallery` (0,4)、`main-menu` (0,0)，对齐后只降约 20%，倾向缩放/留白差而非纯平移，待核对 render target 与 DPI。
 - **诊断已结案（同日补测）**：新增两个探针页进站点与门禁。`anchor-probe`（五个实心块在已知 canvas 矩形）两通道两引擎均 **0.00/0.00%**——渲染目标尺寸、DPI、根内缩都对，1 设计像素 = 1 图像像素。`text-probe`（纯文字）**3.12/255·1.96%**，逐字测量：字形位置差 0–1px，但 UMG 字形比浏览器栅格**小 2–5%**（Slate hinting vs 浏览器），不是 point/px 换算错。故页面级的 (8,4)/(0,4) 最优位移是文字边缘互蹭的副产品，不代表几何平移；同页 4.27 vs 5.7 的 UMG 图直接互比 mean 0.000–0.128，引擎维度不占分辨率。另修掉一处真实污染：headless 布局视口可能比 `--window-size` 宽几像素，预览页居中放置会让小尺寸截图整体右移 6px —— `shot-web` 现以 `capture` 模式把 stage 钉在 (0,0)。
 - `file://` 直开 `docs/index.html` 时并排/滑块正常，但差异视图会因 canvas 跨源污染拿不到像素——viewer 会给明确提示（起本地静态服务或给浏览器加 `--allow-file-access-from-files`），线上 Pages 不受影响。
 
@@ -1001,6 +1020,8 @@ A / B / C 三项已定：A 按默认 → 见 12.1 第 12 条；B → 手工区�
 4. **时间纪律**：申请日前不要公开发布——GitHub 仓库转 public、博客/论坛发帖、会议宣讲都构成现有技术（中国专利仅特定情形有 6 个月宽限期，不要指望它）。当前仓库是私有的，符合要求；这也是建议"文档先内部讨论、别急着公开"的原因。
 
 另需清醒的一点：方法专利挡不住别人"独立研发类似工具"，它的现实价值主要在对外许可/商业化插件、投标资质与防御性布局。若这套东西只自用，软著 + 商业秘密（不公开源码）性价比更高。
+
+
 
 
 

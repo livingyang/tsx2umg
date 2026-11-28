@@ -67,7 +67,7 @@ bun src/cli.ts shot-web examples/main-menu.umg.tsx --assets build/assets.json
 bun src/cli.ts verify  examples/main-menu.umg.tsx --assets build/assets.json   # 一次出两张图
 bun src/cli.ts verify  examples/components/stat-card.umg.tsx --component       # 组件页 → /Game/Generated/UI/Components
 bun src/cli.ts site                                                           # build/shots/<引擎>/ → docs/（Pages 站点）
-bun src/cli.ts accept                                                         # 五页重出 + 站点重建 + 基线门禁
+bun src/cli.ts accept                                                         # 八页重出 + 站点重建 + 基线门禁
 bun src/cli.ts accept --ci                                                    # 只查已提交 docs/（无引擎，CI 用）
 
 bun test; bunx tsc --noEmit
@@ -113,7 +113,7 @@ bun test; bunx tsc --noEmit
 
 11. **`docs/` 即 Pages 站点：引擎感知的 Web vs UMG 对比 viewer**（2026-11-28 首版，同日扩成诊断版）：`src/site.ts` 的 `buildSite()` 扫 `build/shots/<引擎>/`（同时兼容旧的扁平布局，视为 4.27），把成对截图拷到 `docs/previews/<引擎>/<slug>/`，写 `docs/previews.json`（每页带 `engine/slug/title/design/widgets/component/metric/gaps`）与自包含的 `docs/index.html`。三种模式：**并排 / 滑块（clip-path，← → 微调）/ 差异**；引擎选择器直接来自磁盘上的目录，切引擎不重建。差异模式是诊断工具：阈值框（0–64，默认 8）决定多少差异留下，逐列/逐行剖面 canvas 给出"哪一行/哪一列没对齐"，`bestShift()` 搜 ±4 采样（480 宽下采样，与 `src/metrics.ts` 同常数）报整体最优位移。每页还带构建时基线数值（`src/png.ts` 零依赖解码 + `src/metrics.ts` 计算的均值/>阈占比）、已知差异列表、`docs/*.md` 渲染成的站内页（`src/md.ts`，导航 + 暗色排版，`pruneNested` 只清理过期产物、永不删 `docs/*.md`），以及深链接 `?engine=&page=&mode=&split=&t=`。
 
-12. **5.7 进来成为第二个引擎维度**（2026-11-28）：新建 `Host57/`（`EngineAssociation 5.7`，`Source/Host57{,Editor}.Target.cs`，`Plugins` junction 到仓库 `Plugins/`），5.7 编译一次通过（只余 `C4996` deprecated 警告：`UFont::CompositeFont`、`UScaleBoxSlot::SetPadding`、`UProgressBar::WidgetStyle` —— 都不是错误，但升到下个大版本前要换成 getter/setter）。五页在 5.7 上全部 `verify` 成功，站点因此有 10 个（页 × 引擎）组合；5.7 的数值与 4.27 只差在小数第二位（`controls-gallery` 6.72 vs 6.74），说明残差来自 web-vs-UMG 而不是引擎-vs-引擎。
+12. **5.7 进来成为第二个引擎维度**（2026-11-28）：新建 `Host57/`（`EngineAssociation 5.7`，`Source/Host57{,Editor}.Target.cs`，`Plugins` junction 到仓库 `Plugins/`），5.7 编译一次通过（只余 `C4996` deprecated 警告：`UFont::CompositeFont`、`UScaleBoxSlot::SetPadding`、`UProgressBar::WidgetStyle` —— 都不是错误，但升到下个大版本前要换成 getter/setter）。八页在 5.7 上全部 `verify` 成功，站点因此有 16 个（页 × 引擎）组合；5.7 的数值与 4.27 只差在小数第二位（`controls-gallery` 6.72 vs 6.74），说明残差来自 web-vs-UMG 而不是引擎-vs-引擎。
 
 13. **阈值门禁 `accept` + CI 站点自检**（2026-11-28）：`src/accept.ts` 的 `evaluateBaseline()` 是纯函数（5 个单测覆盖 ok/fail/new/无图），`cli.ts` 的 `accept` 先逐页 `verify`（含 `--component` 两页），再 `buildSite`，最后按 `tools/tsx2umg/accept-baseline.json`（每页 `mean`/`over` + `tolerance: {mean 0.6, over 1.2}`，用来吸收跨机器渲染噪声）断言，超限 exit 2。`--update` 重录基线、`--no-verify` 复用磁盘截图、`--ci` 走 `checkSiteArtifacts()`：manifest↔文件↔viewer 一致、每页都有基线、`.nojekyll` 存在、无外链 script/CSS、`docs/` ≤8MB。`ci.yml` 的 author-side 作业加了 `bun run site:check`。
 
@@ -143,7 +143,9 @@ bun test; bunx tsc --noEmit
 
 **待用户拍板**
 
-- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >阈像素占比），避免又一个会过期的数字文件。唯一的例外是 `tools/tsx2umg/accept-baseline.json`：它不是给人看的报告，是 `accept` 的断言输入。当前值（t=8，全分辨率，4.27）：`main-menu` 1.48/255、1.31%；`component-host` 6.66、5.19%；`controls-gallery` 6.74、6.98%；`stat-card` 9.90、8.56%；`stat-pair` 9.73、8.41%（残差集中在文字抗锯齿与 checkbox/slider/spinbox 引擎皮肤；两个组件页偏高，是组件页里文字占比大）。
+- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >阈像素占比），避免又一个会过期的数字文件。唯一的例外是 `tools/tsx2umg/accept-baseline.json`：它不是给人看的报告，是 `accept` 的断言输入。当前值（t=8，全分辨率，4.27）：`main-menu` 1.48/255、1.31%；`component-host` 6.66、5.19%；`controls-gallery` 6.74、6.98%；`stat-card` 9.90、8.56%；`stat-pair` 9.73、8.41%；`nine-slice` 0.34、0.70%（残差集中在文字抗锯齿与 checkbox/slider/spinbox 引擎皮肤；两个组件页偏高，是组件页里文字占比大）。
+
+- **九宫格 `margin` 是纹理比例（0–1），不是像素**（2026-11-28 实测，4.27 与 5.7 同）：`FSlateBrush::Margin` 直接进 UV 运算，64px 图 / 16px 角要写 `[0.25×4]`；写 `[16×4]` 会把四角糊满整块、中间片乘 0 消失（不报错，只在成图上炸）。角尺寸 = 比例 × 纹理边像素，**且不随控件尺寸缩放**（大卡片和小按钮都是 16px）。`check` 现在拦 `margin` 越界/像素写法与 `left+right ≥ 1`。Web 预览用 `background-color` 上色 + `-webkit-mask-box-image-*` 切九片（渲染期把比例换算成纹理像素，`border-image-slice` 的数字就是源像素），`examples/nine-slice.umg.tsx` 是这条的对照用例（0.34/0.70%，基本只剩抗锯齿）。`drawAs:"border"` 无对应的可上色 CSS 写法，`check` 只发 `W_IR_SCHEMA` 警告。
 - **位移读数只降 ~20%（已结案）**：当年判"缩放/留白差"，实测不是。`examples/anchor-probe.umg.tsx`（五个 20×20 实心块放在已知 canvas 矩形）在两引擎两通道上都是 **mean 0.00 / over 0.00%**——图片来源、渲染目标尺寸、DPI、根控件内缩全部精确，1 设计像素 = 1 图像像素，原点 (0,0)。真因是**文字**：`examples/text-probe.umg.tsx`（三行文字、无图形）量到 3.12/255、1.96%，逐字量出 web 与 UMG 的字形框：位置差 0–1px，但 UMG 字形**小 2–5%**（32px 的 `HxH` 61×24 vs 58×22、48px 91×37 vs 87×34、CJK 128×31 vs 125×29），即 Slate 的 FreeType hinting 与浏览器栅格化不等宽，不是 point/px 换算错（32/48px → 24/36pt 恰好整除）。页面级最优位移 `component-host (8,4)`、`stat-card (4,4)` 是把文字边缘互相"蹭"齐的副产品，文字页的位移读数没有几何意义，别再当欠账追。
 - **4.27 与 5.7 的烘图直接互比（同页同尺寸）**：`mean 0.000–0.128`，`over0`（阈值为 0 的像素占比）最高 1.5%（main-menu，全在字形抗锯齿上）。也就是说引擎维度不影响分辨率，站点上"同一页两个引擎"的差值与"web vs UMG"无关，不必再建第三套基线。
 - **截图起点曾被居中污染（已修）**：headless Chromium 的布局视口可能比 `--window-size` 宽几像素（有个最小窗口宽），而预览页把 stage 居中——小尺寸页面截出来整幅右移 6px。`shot-web` 现在传 `{capture:true}`，`body` 用 block 布局把 stage 钉在 (0,0)，不再依赖视口算术。
@@ -221,4 +223,5 @@ bun test; bunx tsc --noEmit
 - CI（`.github/workflows/ci.yml`）在每次 push 跑三件事：`tsc` 零错误、`bun test` 全绿、**IR 与 `tools/tsx2umg/test/fixtures/main-menu.ir.json` 逐字节相同**（这条是真正锁 schema 的，旧的 `git diff` 写法比对的是 gitignore 掉的 `build/`，永远不会失败）。插件源码另有一步"只有 `TSX2UMGCompat.cpp` 允许出现 `UE_VERSION_` 宏"的守卫。
 - `build/` 下产物不入库；需要复盘时按 §4 命令重跑，`verify` 一次复现两张图。
 - 本地无备份需求时可 `git bundle create tsx2umg-<date>.bundle --all` 生成单文件快照；如果后续要私有化，`gh repo edit --visibility private` 即可。
+
 
