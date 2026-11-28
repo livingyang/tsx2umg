@@ -14,7 +14,7 @@
 
 | 项 | 值 |
 |---|---|
-| 仓库 | `C:\developer\ue5\tsx2umg`（**无 remote，有意不推**：软著登记要早于公开） |
+| 仓库 | `C:\developer\ue5\tsx2umg`，remote `origin` = https://github.com/livingyang/tsx2umg（**public**，main 已推送含 tag） |
 | 旧仓库 | `C:\developer\ue5\puerts-web`（private remote `livingyang/puerts-web`，tag `v0.1.0`/`v0.2.0`，5 条提交未 push） |
 | 引擎 | `C:\Program Files\Epic Games\UE_5.7`（本机另有 5.0 / 5.8，无 4.27 / 5.9） |
 | 工具链 | Bun 1.3.14、Node 22、TypeScript 5.9.3 |
@@ -153,6 +153,8 @@ bun test; bun x tsc --noEmit
 
 ## 10. 归档动作
 
-- 本文档随功能代码同批提交，仓库本地 tag 见 `git tag`（`v0.2.0` 为迁移前基线）。
-- `build/` 下产物不入库；需要复盘时按 §4 命令重跑，`verify` 一次即可复现两张图。
-- 无 remote：提交只在本地。如需备份，用 `git bundle create tsx2umg-<date>.bundle --all` 生成单文件，避免公开暴露。
+- 仓库已推送到 GitHub（public）：`main` 分支 + tag `v0.2.0` / `v0.3.0`。`origin` 已设好，直接 `git push` 即可。
+- 公开发生在本文件提交之后，与软著登记不冲突：软著是形式审查，不要求"申请日前未公开"，登记保护的是代码表达（源代码 50 行/页 + 文档），公开只影响专利新颖性——专利路线早已放弃。
+- CI（`.github/workflows/ci.yml`）在每次 push 跑三件事：`tsc` 零错误、`bun test` 全绿、**IR 与 `tools/tsx2umg/test/fixtures/main-menu.ir.json` 逐字节相同**（这条是真正锁 schema 的，旧的 `git diff` 写法比对的是 gitignore 掉的 `build/`，永远不会失败）。插件源码另有一步"只有 `TSX2UMGCompat.cpp` 允许出现 `UE_VERSION_` 宏"的守卫。
+- `build/` 下产物不入库；需要复盘时按 §4 命令重跑，`verify` 一次复现两张图。
+- 本地无备份需求时可 `git bundle create tsx2umg-<date>.bundle --all` 生成单文件快照；如果后续要私有化，`gh repo edit --visibility private` 即可。
