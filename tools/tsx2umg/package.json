@@ -1,0 +1,22 @@
+{
+  "name": "tsx2umg",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Authoring side of TSX2UMG: restricted TSX pages -> umg-ir/1 -> native UMG widget blueprints.",
+  "bin": {
+    "tsx2umg": "./src/cli.ts"
+  },
+  "scripts": {
+    "check": "node --experimental-strip-types src/cli.ts check examples/main-menu.umg.tsx",
+    "ir": "node --experimental-strip-types src/cli.ts ir examples/main-menu.umg.tsx --out build/umg/main-menu.ir.json",
+    "preview": "node --experimental-strip-types src/cli.ts preview examples/main-menu.umg.tsx",
+    "bake": "node --experimental-strip-types src/cli.ts bake examples/main-menu.umg.tsx",
+    "shot": "node --experimental-strip-types src/cli.ts shot /Game/Generated/UI/WBP_MainMenu",
+    "verify": "node --experimental-strip-types src/cli.ts verify examples/main-menu.umg.tsx"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.6.0"
+  }
+}

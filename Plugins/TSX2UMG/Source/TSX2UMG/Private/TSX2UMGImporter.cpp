@@ -2,6 +2,7 @@
 
 #include "TSX2UMGImporter.h"
 
+#include "AssetCompilingManager.h"
 #include "AssetImportTask.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
@@ -182,6 +183,28 @@ namespace
 		}
 		return true;
 	}
+
+	bool BuildAssets(const TArray<FString>& AssetObjectPaths)
+	{
+		// Imported textures compile asynchronously through FAssetCompilingManager. In a commandlet
+		// nobody ticks it, so a texture may still lack platform data when the widget blueprint is
+		// built and Slate samples a flat placeholder — that is why a page fully covered by a texture
+		// came out as 0.5-alpha grey in channel B. Finish compilation here so callers only ever see
+		// built assets.
+		for (const FString& ObjectPath : AssetObjectPaths)
+		{
+			if (UTexture2D* Texture = Cast<UTexture2D>(UEditorAssetLibrary::LoadAsset(ObjectPath)))
+			{
+				Texture->FinishCachePlatformData();
+				Texture->UpdateResource();
+				// Save again: the first save happened before the platform data existed, so a later
+				// process (channel B, the game) would reload a texture with no built resource.
+				UEditorAssetLibrary::SaveLoadedAsset(Texture, false);
+			}
+		}
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		return true;
+	}
 }
 
 	bool FTSX2UMGImporter::Import(
@@ -285,6 +308,11 @@ namespace
 			}
 		}
 
-		return true;
+		TArray<FString> AssetObjectPaths;
+		for (const TPair<FString, FString>& Pair : OutResult.NameToObjectPath)
+		{
+			AssetObjectPaths.Add(Pair.Value);
+		}
+		return BuildAssets(AssetObjectPaths);
 	}
 }

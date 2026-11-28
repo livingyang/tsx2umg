@@ -346,6 +346,22 @@ Slot 归属（**写错父容器 = 编译失败，不是忽略**）：
 
 它现在的定位更明确：**烘焙之前的快速视觉迭代工具**，以及 `tsx2umg verify` 的对照基准。它不参与产线交付，也不会被打进游戏。
 
+### 6.1 已落地的实现：DOM 版，而不是 Canvas 2D 版
+
+实际实现改成了"IR → 静态 HTML"，理由有三条：
+
+1. Slate 布局本来就把绝对矩形算完之后再画，DOM 用 `position:absolute` + `calc()` 就能表达同一套 Canvas Slot 语义，代价远低于自己写一个 Canvas 2D 布局内核。
+2. 浏览器自己是唯一的排版真值来源：文本度量、换行、字体回退不需要我们复刻。
+3. 预览要能被截图工具直接消费（`src/shot-web.ts` 用 headless Edge 出 PNG），HTML 天然支持；Canvas 2D 还要额外处理 DPI 与缩放。
+
+代价必须写在明面上：**DOM 版只保证"结构 / 间距 / 锚点 / 文案 / 资产位置"对齐，不保证像素级一致**。它刻意做得很"笨"（每个标签一种 flex/grid 写法，不做任何智能推断），因为越聪明越容易在预览里掩盖真实的烘焙缺陷。像素真值仍然只有通道 B。
+
+两个已经踩过、只在 DOM 版存在的坑，记下来免得重犯：
+
+- Canvas Slot 的点锚点（`MinX == MaxX`）不能按 `(MaxX-MinX)*100% - (left+right)` 算宽高，那样宽度恒为 0；Slate 的语义是两个 offset 就是两条边，宽高应为 `right - left` / `bottom - top`。
+- 内联 `style="..."` 里不能出现双引号（`font-family:"Segoe UI"` 会把属性截断，后面的 `font-size` 整条失效，表现为"字全变成 16px"）。字体栈统一走 CSS 变量。
+
+
 ---
 
 ## 7. 烘焙器设计（核心）
@@ -671,6 +687,35 @@ Plugins/TSX2UMG/
 - **样式只允许 token 或字面量**（见 §4），不加 `class`、不加任意表达式——不是限制审美，而是让 Agent 的输出天然可预测，避免"预览对、烘出来不对"。
 
 有了这四件东西，一次迭代的成本是"改 TSX → check（秒级）→ dev 截图（秒级）→ 满意后 bake（十几秒）"，不需要每次都开引擎。
+
+### 10.2.1 作者侧已落地（`tsx2umg/`，2026-11-28）
+
+工作区已建好并跑通端到端：`.umg.tsx` → `check` → `ir` → `preview`（headless 截图）→ `bake` → `shot`。
+
+| 文件 | 作用 |
+|---|---|
+| `src/jsx-runtime.ts` | `jsx()` 数据构造器 + 全部 props 类型；标签名 → UMG 类的唯一映射 `TAG_TO_TYPE` |
+| `src/jsx.d.ts` | 全局 `JSX.IntrinsicElements` 白名单（9 个标签，与 `ResolveWidgetClass` 一一对应） |
+| `src/page.ts` | `definePage()` 与 `toIr()`：包成 `umg-ir/1`，同时收集 `texts` |
+| `src/check.ts` | IR 校验，规则与 `TSX2UMGBuilder.cpp` 对齐（slot 字段、重名、容器/叶子、颜色格式） |
+| `src/preview.ts` `src/serve.ts` | IR → HTML 预览；`--serve` 每次请求重新编译，改完刷新即可 |
+| `src/compile.ts` | TypeScript `transpileModule` 编译 TSX + 改写 runtime import；`check` 另跑完整类型检查 |
+| `src/unreal.ts` | 定位引擎、拼 `-run=TSX2UMG` / `-ExecCmds=Automation RunTests` 参数、读 report |
+| `src/shot-web.ts` | headless Edge 截图，通道 A |
+| `src/cli.ts` | `check / ir / preview / bake / shot / verify`，退出码沿用 §7.5（0/2/3） |
+| `examples/main-menu.umg.tsx` | 参考页，内容与 `smoke2.json` 对齐，但由类型系统保证 |
+
+**三个必须记住的设计取舍**
+
+1. **标签一律小写**（`<canvas>` / `<text>` / `<image>`）。TypeScript 只对**小写**标签查 `JSX.IntrinsicElements`；大写 `<Text>` 会被当成"组件值引用"，甚至撞上 DOM 全局 `Text` 构造函数，直接绕过白名单（实测报 `属性 {…} 不能赋给 string` 这种莫名错误）。IR 里仍写真实 UMG 类名（`TextBlock`、`CanvasPanel`）。
+2. **节点形状严格贴 `TSX2UMGBuilder.cpp`**：`widget = { type, name, style?, brush?, text?, variable?, children?: entry[] }`，`entry = { slot?, widget }`，`root` 是裸 widget。作者层一开始写成平铺结构，烘焙器直接判 `E_IR_SLOT`——IR 不是"我们随便定义"的格式，它必须逐字段等于消费方。
+3. **`key` 不能当本地化键**：JSX 把 `key` 保留给 diff，会被摘出 props。属性名定为 `textKey`。
+
+**同轮实测出的两处新事实**
+
+- `variables` 统计的是 `contracts`（按钮事件契约）条数，不是"标了 `variable` 的控件数"：参考页标了 3 个变量，report 里 `variables=2`。这个字段名会误导人，后续要么改名 `contracts`，要么改成真的变量计数。
+- 背景纹理"灰白半透明"不是异步编译的问题：加了 `FinishCachePlatformData() + UpdateResource() + 重新保存` 后，通道 B 的像素仍然是全图 `A=128, R=G=B=74` 的均匀灰。说明纹理资源在渲染进程里没被采样，而不是"没编完"。下一步要验证的是 `UImage` 的 brush 是否真的持有 `UTexture2D` 资源对象（`texValid=1 hasRes=1` 只说明字段非空），以及 `FWidgetRenderer` 在该路径下是否走了"缺资源占位"分支。
+
 
 ### 10.3 验收基准：用公开网页模板（首选），Figma 导出作为可选补充
 

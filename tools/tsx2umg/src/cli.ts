@@ -1,0 +1,284 @@
+#!/usr/bin/env node
+/**
+ * tsx2umg — authoring CLI for the TSX2UMG pipeline.
+ *
+ *   tsx2umg check   <page.umg.tsx>                     type check + IR validation
+ *   tsx2umg ir      <page.umg.tsx> [--out f.json]      emit umg-ir/1
+ *   tsx2umg preview <page.umg.tsx> [--out f.html] [--open] [--serve]
+ *   tsx2umg bake    <page.umg.tsx> [--assets m.json] [--out /Game/...] [--report f.json] [--force]
+ *   tsx2umg shot    <asset path> [--out f.png] [--size 1920x1080]
+ *   tsx2umg verify  <page.umg.tsx>                     ir -> bake -> shot, one pass
+ *
+ * Exit codes follow the bake report contract (docs §7.5): 0 ok, 2 author-fixable, 3 execution
+ * failure. `check` returns 2 on any issue so it composes in scripts.
+ */
+
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { loadPage, typeCheck } from './compile.ts';
+import { toIr, type UmgIr } from './page.ts';
+import { checkIr } from './check.ts';
+import { renderHtml, type AssetMap } from './preview.ts';
+import { bake, readReport, shot, REPO_ROOT } from './unreal.ts';
+
+interface Options {
+	positional: string[];
+	flags: Record<string, string | true>;
+}
+
+function parseArgs(argv: string[]): Options {
+	const positional: string[] = [];
+	const flags: Record<string, string | true> = {};
+	for (let index = 0; index < argv.length; index += 1) {
+		const arg = argv[index];
+		if (!arg.startsWith('--')) {
+			positional.push(arg);
+			continue;
+		}
+		const key = arg.slice(2);
+		const next = argv[index + 1];
+		if (next !== undefined && !next.startsWith('--')) {
+			flags[key] = next;
+			index += 1;
+		} else {
+			flags[key] = true;
+		}
+	}
+	return { positional, flags };
+}
+
+function stringFlag(options: Options, name: string): string | undefined {
+	const value = options.flags[name];
+	return typeof value === 'string' ? value : undefined;
+}
+
+function resolveOut(value: string | undefined, fallback: string): string {
+	return path.resolve(REPO_ROOT, value ?? fallback);
+}
+
+function slug(name: string): string {
+	return name
+		.replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+		.toLowerCase()
+		.replace(/[^a-z0-9-]+/g, '-');
+}
+
+function printIssues(issues: ReturnType<typeof checkIr>): void {
+	for (const issue of issues) {
+		console.error(`  ${issue.code} ${issue.path}: ${issue.message}`);
+	}
+}
+
+async function loadAssets(manifestPath: string | undefined): Promise<{ map: AssetMap; path?: string }> {
+	if (!manifestPath) return { map: {} };
+	const absolute = path.resolve(REPO_ROOT, manifestPath);
+	const json = JSON.parse(await readFile(absolute, 'utf8')) as {
+		assets?: Array<{ name: string; type: string; src: string }>;
+	};
+	const baseDir = path.dirname(absolute);
+	const map: AssetMap = {};
+	for (const asset of json.assets ?? []) {
+		if (asset.type !== 'image') continue;
+		map[asset.name] = pathToFileURL(path.resolve(baseDir, asset.src)).href;
+	}
+	return { map, path: absolute };
+}
+
+async function writeJson(filePath: string, data: unknown): Promise<void> {
+	await mkdir(path.dirname(filePath), { recursive: true });
+	await writeFile(filePath, `${JSON.stringify(data, null, '\t')}\n`, 'utf8');
+}
+
+async function prepareIr(sourceFile: string): Promise<{ ir: UmgIr; issues: ReturnType<typeof checkIr> }> {
+	const { page } = await loadPage(sourceFile);
+	return { ir: toIr(page), issues: checkIr(toIr(page)) };
+}
+
+async function cmdCheck(options: Options): Promise<number> {
+	const source = options.positional[0];
+	if (!source) {
+		console.error('usage: tsx2umg check <page.umg.tsx>');
+		return 3;
+	}
+	const typeErrors = typeCheck(path.resolve(import.meta.dirname, '..'));
+	if (typeErrors.length) {
+		console.error('type errors:');
+		for (const line of typeErrors) console.error(line);
+		return 2;
+	}
+	console.log('type check: ok');
+
+	const { issues } = await prepareIr(source);
+	if (issues.length) {
+		console.error(`ir: ${issues.length} issue(s)`);
+		printIssues(issues);
+		return 2;
+	}
+	console.log('ir: ok');
+	return 0;
+}
+
+async function cmdIr(options: Options): Promise<number> {
+	const source = options.positional[0];
+	if (!source) {
+		console.error('usage: tsx2umg ir <page.umg.tsx> [--out f.json]');
+		return 3;
+	}
+	const { ir, issues } = await prepareIr(source);
+	if (issues.length) {
+		printIssues(issues);
+		return 2;
+	}
+	const out = resolveOut(stringFlag(options, 'out'), `build/umg/${slug(ir.name)}.ir.json`);
+	await writeJson(out, ir);
+	console.log(`${out}  (${ir.texts.length} texts)`);
+	return 0;
+}
+
+async function cmdPreview(options: Options): Promise<number> {
+	const source = options.positional[0];
+	if (!source) {
+		console.error('usage: tsx2umg preview <page.umg.tsx> [--out f.html] [--open] [--serve]');
+		return 3;
+	}
+	const { ir, issues } = await prepareIr(source);
+	if (issues.length) {
+		printIssues(issues);
+		return 2;
+	}
+	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/umg/assets.json');
+	const html = renderHtml(ir, assets.map);
+	const out = resolveOut(stringFlag(options, 'out'), `build/umg/preview/${slug(ir.name)}.html`);
+	await mkdir(path.dirname(out), { recursive: true });
+	await writeFile(out, html, 'utf8');
+	console.log(out);
+
+	if (options.flags.open === true) {
+		const { spawn } = await import('node:child_process');
+		spawn('cmd', ['/c', 'start', '', out], { detached: true, stdio: 'ignore' }).unref();
+	}
+	if (options.flags.serve === true) {
+		const { servePreview } = await import('./serve.ts');
+		await servePreview(source, Number(stringFlag(options, 'port') ?? 5173), stringFlag(options, 'assets') ?? 'build/umg/assets.json');
+	}
+	return 0;
+}
+
+async function cmdBake(options: Options): Promise<number> {
+	const source = options.positional[0];
+	if (!source) {
+		console.error('usage: tsx2umg bake <page.umg.tsx> [--assets m.json] [--out /Game/...] [--report f.json] [--force]');
+		return 3;
+	}
+	const { ir, issues } = await prepareIr(source);
+	if (issues.length) {
+		printIssues(issues);
+		return 2;
+	}
+
+	const irPath = resolveOut(stringFlag(options, 'ir-out'), `build/umg/${slug(ir.name)}.ir.json`);
+	await writeJson(irPath, ir);
+	const reportPath = resolveOut(stringFlag(options, 'report'), `build/umg/bake-report.json`);
+	const assets = await loadAssets(stringFlag(options, 'assets') ?? 'build/umg/assets.json');
+
+	console.log(`baking ${ir.name} -> ${stringFlag(options, 'out') ?? '/Game/Generated/UI'}`);
+	const result = await bake({
+		irPath,
+		outRoot: stringFlag(options, 'out'),
+		assetsPath: assets.path,
+		reportPath,
+		force: options.flags.force === true,
+		logPath: resolveOut(stringFlag(options, 'log'), 'build/umg/bake.log'),
+	});
+
+	const report = await readReport(reportPath);
+	if (report?.ok) {
+		const stats = report.stats ?? {};
+		console.log(`ok  page=${report.page ?? ir.name}  widgets=${stats.widgets ?? '?'}  vars=${stats.variables ?? '?'}  assets=${stats.assetsAdded ?? 0}/${stats.assetsReimported ?? 0}`);
+		if (report.warnings?.length) {
+			for (const warning of report.warnings) console.log(`  warn: ${warning}`);
+		}
+		return 0;
+	}
+	console.error(`bake failed (exit ${result.code})`);
+	if (report?.error) console.error(`  ${report.error.code ?? 'E_INTERNAL'} ${report.error.path ?? ''}: ${report.error.message ?? ''}`);
+	else console.error('  no report written; see build/umg/bake.log');
+	return result.code === 2 ? 2 : 3;
+}
+
+async function cmdShot(options: Options): Promise<number> {
+	const assetPath = options.positional[0];
+	if (!assetPath) {
+		console.error('usage: tsx2umg shot <asset path> [--out f.png] [--size 1920x1080]');
+		return 3;
+	}
+	const name = assetPath.split('/').pop() ?? 'shot';
+	const out = resolveOut(stringFlag(options, 'out'), `build/umg/shots/${slug(name)}.png`);
+	const result = await shot({
+		assetPath,
+		outPng: out,
+		size: stringFlag(options, 'size'),
+		verbosePath: stringFlag(options, 'verbose') ? resolveOut(stringFlag(options, 'verbose'), 'build/umg/shots/layout.txt') : undefined,
+		logPath: resolveOut(stringFlag(options, 'log'), 'build/umg/shot.log'),
+	});
+	if (result.code !== 0) {
+		console.error(`shot failed (exit ${result.code}); see build/umg/shot.log`);
+		return 3;
+	}
+	console.log(out);
+	return 0;
+}
+
+async function cmdVerify(options: Options): Promise<number> {
+	const source = options.positional[0];
+	if (!source) {
+		console.error('usage: tsx2umg verify <page.umg.tsx>');
+		return 3;
+	}
+	const checkCode = await cmdCheck(options);
+	if (checkCode !== 0) return checkCode;
+	const previewCode = await cmdPreview(options);
+	if (previewCode !== 0) return previewCode;
+	const bakeCode = await cmdBake(options);
+	if (bakeCode !== 0) return bakeCode;
+
+	const { ir } = await prepareIr(source);
+	const shotCode = await cmdShot({
+		positional: [`${stringFlag(options, 'asset-root') ?? '/Game/Generated/UI'}/WBP_${ir.name}`],
+		flags: options.flags,
+	});
+	return shotCode;
+}
+
+async function main(): Promise<number> {
+	const argv = process.argv.slice(2);
+	const command = argv[0];
+	const options = parseArgs(argv.slice(1));
+	switch (command) {
+		case 'check':
+			return cmdCheck(options);
+		case 'ir':
+			return cmdIr(options);
+		case 'preview':
+		case 'dev':
+			return cmdPreview(options);
+		case 'bake':
+			return cmdBake(options);
+		case 'shot':
+			return cmdShot(options);
+		case 'verify':
+			return cmdVerify(options);
+		default:
+			console.error('usage: tsx2umg <check|ir|preview|bake|shot|verify> <args>');
+			return 3;
+	}
+}
+
+main().then(
+	(code) => process.exit(code),
+	(error: unknown) => {
+		console.error(error instanceof Error ? error.message : String(error));
+		process.exit(3);
+	},
+);

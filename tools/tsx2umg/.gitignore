@@ -1,0 +1,3 @@
+node_modules/
+*.tsx2umg.mjs
+build/
