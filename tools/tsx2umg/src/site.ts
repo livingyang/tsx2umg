@@ -131,6 +131,9 @@ export async function buildSite(repoRoot: string, shotsDir: string): Promise<Sit
 
 	await writeFile(path.join(repoRoot, SITE_DIR, 'previews.json'), `${JSON.stringify({ pages }, null, '\t')}\n`, 'utf8');
 	await writeFile(path.join(repoRoot, SITE_DIR, 'index.html'), renderSite(pages), 'utf8');
+	// Pages is configured as "deploy from a branch /docs", so Jekyll would otherwise run over the
+// tree on every push. Nothing here needs a build step — `.nojekyll` publishes the bytes as-is.
+	await writeFile(path.join(repoRoot, SITE_DIR, '.nojekyll'), '', 'utf8');
 	await prunePreviews(path.join(repoRoot, SITE_PREVIEW_DIR), pages.map((page) => page.slug));
 	return pages;
 }

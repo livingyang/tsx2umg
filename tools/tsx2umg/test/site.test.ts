@@ -68,6 +68,8 @@ describe('buildSite', () => {
 		expect(existsSync(umg)).toBe(true);
 		expect(existsSync(path.join(root, 'docs/index.html'))).toBe(true);
 		expect(existsSync(path.join(root, 'docs/previews.json'))).toBe(true);
+		// Pages "deploy from a branch /docs": Jekyll must stay out of the way.
+		expect(existsSync(path.join(root, 'docs/.nojekyll'))).toBe(true);
 	});
 
 	test('writes the manifest the viewer reads', async () => {
