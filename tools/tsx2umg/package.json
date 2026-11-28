@@ -17,6 +17,7 @@
     "bake": "bun src/cli.ts bake examples/main-menu.umg.tsx",
     "shot": "bun src/cli.ts shot /Game/Generated/UI/WBP_MainMenu",
     "verify": "bun src/cli.ts verify examples/main-menu.umg.tsx",
+    "site": "bun src/cli.ts site",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test"
   },

@@ -9,6 +9,7 @@
  *   tsx2umg shot    <asset path> [--out f.png] [--size 1920x1080]
  *   tsx2umg shot-web <page.umg.tsx> [--assets m.json] [--out f.png] [--size WxH]
  *   tsx2umg verify  <page.umg.tsx>                     ir -> bake -> shot, one pass
+ *   tsx2umg site                                       build/shots -> docs/ (GitHub Pages)
  *
  * Exit codes follow the bake report contract (docs §7.5): 0 ok, 2 author-fixable, 3 execution
  * failure. `check` returns 2 on any issue so it composes in scripts.
@@ -25,6 +26,7 @@ import { COMPONENT_ASSET_ROOT, loadComponentDir, planComponents, type ComponentP
 import { renderHtml, type AssetMap } from './preview.ts';
 import { bake, readReport, shot, REPO_ROOT } from './unreal.ts';
 import { shotWeb } from './shot-web.ts';
+import { buildSite, SITE_DIR } from './site.ts';
 import type { WidgetNode } from './jsx-runtime.ts';
 
 interface Options {
@@ -350,6 +352,21 @@ async function cmdVerify(options: Options): Promise<number> {
 	return shotCode;
 }
 
+/**
+ * Publishes the comparison site. `docs/` is the Pages root, so this only writes plain files:
+ * the two PNGs per page (copied into `docs/previews/<slug>/`), a `previews.json` manifest and the
+ * self-contained viewer `docs/index.html`. No JS build step, no CDN.
+ */
+async function cmdSite(options: Options): Promise<number> {
+	const shotsDir = resolveOut(stringFlag(options, 'shots'), 'build/shots');
+	const pages = await buildSite(REPO_ROOT, shotsDir);
+	for (const page of pages) {
+		console.log(`  ${page.slug.padEnd(22)} ${page.title}${page.component ? ' (component)' : ''}`);
+	}
+	console.log(`${pages.length} page(s) -> ${path.relative(REPO_ROOT, path.join(REPO_ROOT, SITE_DIR, 'index.html'))}`);
+	return 0;
+}
+
 async function main(): Promise<number> {
 	const argv = process.argv.slice(2);
 	const command = argv[0];
@@ -370,8 +387,10 @@ async function main(): Promise<number> {
 			return cmdShotWeb(options);
 		case 'verify':
 			return cmdVerify(options);
+		case 'site':
+			return cmdSite(options);
 		default:
-			console.error('usage: tsx2umg <check|ir|preview|bake|shot|shot-web|verify> <args>');
+			console.error('usage: tsx2umg <check|ir|preview|bake|shot|shot-web|verify|site> <args>');
 			return 3;
 	}
 }

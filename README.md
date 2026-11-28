@@ -30,7 +30,8 @@ See [docs/landscape.md](docs/landscape.md) for the survey of existing projects a
 Plugins/TSX2UMG/        C++ editor plugin: IR -> WidgetBlueprint, asset import, screenshot test
 tools/tsx2umg/          Bun workspace: JSX runtime, check, preview, CLI, unit tests
 Host/Host.uproject      Minimal host project for baking (no C++, no content required)
-docs/                   design doc, IR contract, competitive survey, extraction plan
+docs/                   design doc, IR contract, competitive survey, extraction plan — plus the Pages site
+docs/index.html         generated comparison viewer (`bun run site`), docs/previews/ its screenshots
 ```
 
 ## Requirements
@@ -70,9 +71,18 @@ export TSX2UMG_PROJECT="C:/path/to/Host/Host.uproject"  # optional, nearest .upr
 bun run bake --assets build/assets.json --report build/bake-report.json
 bun run shot /Game/Generated/UI/WBP_MainMenu --out build/shots/umg_main-menu.png
 bun src/cli.ts verify examples/main-menu.umg.tsx --assets build/assets.json   # check → ir → preview → bake → 两张图
+bun run site                       # build/shots → docs/ = the Pages site (Web vs UMG comparison)
 ```
 
 Exit codes follow the report contract: `0` ok, `2` author-fixable, `3` execution failure.
+
+## Comparing Web and UMG
+
+`docs/` is the GitHub Pages root. `bun run site` copies every `{web,umg}_<slug>.png` pair from
+`build/shots/` into `docs/previews/` and writes a self-contained `docs/index.html`: **side by side**,
+**slider** (drag the divider) and **diff** (per-pixel subtraction, amplified ×4, with the mean |Δ|
+and the share of pixels above 8 computed live in the browser). No framework, no CDN, no build step —
+what is committed is exactly what Pages serves. Deep links: `?page=<slug>&mode=side|slider|diff&split=<0-100>`.
 
 ## Design guarantees
 

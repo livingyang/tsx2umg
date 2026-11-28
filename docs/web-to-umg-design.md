@@ -905,7 +905,20 @@ bun src/cli.ts verify examples/main-menu.umg.tsx --assets build/assets.json     
 2. **内容整体偏移**：umg 的 MenuBox 内容中心落在 x≈828，设计点在 960，偏左约 130px；Canvas slot 的 anchor/offset 换算在 `ApplyCanvasSlot` 里还有一处没对齐（怀疑是 `SetSize` 与 `bAutoSize` 的组合）。
 3. **字体度量**：同一份 TTF、同一 `size:72`，web 标题宽 340、umg 宽 455。这条正是 §10.4 里"umg ↔ web 最该接近 0"的项，需要按"外框尺寸与断行点"逐字比对，而不是看整图。
 
-#### 10.4.2 下一步：把比对自动化
+#### 10.4.2 把比对自动化：`docs/` 就是 Pages 站点（2026-11-28 落地）
+
+`verify` 之后跑 `bun src/cli.ts site`（仓库内 `bun run site`，cwd 同 `tools/tsx2umg`），把 `build/shots/` 里的截图对发布成站点：
+
+```
+build/shots/{web,umg}_<slug>.png  →  docs/previews/<slug>/{web,umg}.png
+                                  +  docs/previews.json      # 页面清单，元数据来自 build/<slug>.ir.json
+                                  +  docs/index.html         # 自包含 viewer（数据内联，无 CDN / 无构建链）
+```
+
+- `.github/workflows/pages.yml` 只做一件事：上传 `docs/` 并 `deploy-pages`。没有构建步骤，**站点内容完全等于提交进仓库的字节**，因此本地看到的和线上是同一份。
+- viewer 提供三种对比：**并排**（左 web / 右 4.27）、**滑块**（`clip-path` 揭示，← → 微调）、**差异**（canvas 逐像素相减，|Δ|×4 放大输出，黑色=一致）。`1:1` 开关切到原始像素尺寸。深链接：`?page=<slug>&mode=side|slider|diff&split=<0-100>`，便于单模式截图与评审。
+- 差异视图在浏览器里**实时算**指标（每通道平均 |Δ|、>8 的像素占比），全分辨率、不做采样。这也顺带回答了 §12.3 里"要不要落 `metrics.json`"：不落文件，站点每次打开都重算，避免又一个会过期的数字。当前三页实测：`main-menu` 1.51/255、1.35%；`component-host` 6.71、5.24%；`controls-gallery` 6.79、7.03%（残差集中在文字抗锯齿与 `checkbox/slider/spinbox` 的引擎皮肤）。
+- 只有**成对存在**的截图会被发布（单边截图直接跳过），上一次运行留下而本次已不存在的页面目录会被清理，`docs/` 不会带死链。三页验收页之外，`stat-card` 这类组件页不单独发布——组件在 `component-host` 里以实例形态呈现。
 
 ---
 

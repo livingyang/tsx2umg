@@ -1,0 +1,40 @@
+{
+	"pages": [
+		{
+			"slug": "component-host",
+			"title": "ComponentHost",
+			"web": "component-host/web.png",
+			"umg": "component-host/umg.png",
+			"design": [
+				1920,
+				1080
+			],
+			"widgets": 14,
+			"component": false
+		},
+		{
+			"slug": "controls-gallery",
+			"title": "ControlsGallery",
+			"web": "controls-gallery/web.png",
+			"umg": "controls-gallery/umg.png",
+			"design": [
+				1920,
+				1080
+			],
+			"widgets": 132,
+			"component": false
+		},
+		{
+			"slug": "main-menu",
+			"title": "MainMenu",
+			"web": "main-menu/web.png",
+			"umg": "main-menu/umg.png",
+			"design": [
+				1920,
+				1080
+			],
+			"widgets": 8,
+			"component": false
+		}
+	]
+}

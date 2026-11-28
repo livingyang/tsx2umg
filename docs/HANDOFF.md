@@ -65,6 +65,7 @@ bun src/cli.ts bake    examples/main-menu.umg.tsx --assets build/assets.json --f
 bun src/cli.ts shot    /Game/Generated/UI/WBP_MainMenu --out build/shots/umg_main-menu.png --size 1920x1080
 bun src/cli.ts shot-web examples/main-menu.umg.tsx --assets build/assets.json
 bun src/cli.ts verify  examples/main-menu.umg.tsx --assets build/assets.json   # 一次出两张图
+bun src/cli.ts site                                                           # build/shots → docs/（Pages 站点）
 
 bun test; bun x tsc --noEmit
 ```
@@ -98,7 +99,9 @@ bun test; bun x tsc --noEmit
 
 10. **子 WBP 全链路 + 布局语义修正**（2026-11-28，4.27）：`<wbp ref="Card" />` 端到端跑通——`src/components.ts` 的 `planComponents`（DFS 后序、环检测、缺失 `E_IR_REF`）→ `cmdBake` 先烘组件（`/Game/Generated/UI/Components/WBP_<Name>`）再烘页面 → C++ `ResolveComponentClass`（必须 `_C` 类路径）→ 预览按实例 rect 内联子树。验收页 `examples/component-host.umg.tsx` 四种放置（canvas 槽 / 组件里套组件 / vbox+SizeBox / 两个并排）5 个实例 rect 全部精确：`Host_StatCard 560×260`、`Host_StatPair 1140×260`（内含 `PairLeft/Right 560×260`）、`Size_HostCard 520×240`、`Host_A/B 480×220`。同步修掉三个长期偏差：canvas offsets 换算（§4.4）、字体 point/px 4/3（§4.5）、progress bar 皮肤统一（§4.5）。`bun test 22 pass`，两页 `verify` 退出码 0。
 
-当前最佳产物：`build/shots/{web,umg}_component-host.png`（子 WBP 四放置）与 `build/shots/{web,umg}_controls-gallery.png`（21 标签一页比对），以及叠图 `build/shots/compare_*.png`。
+11. **`docs/` 即 Pages 站点：Web vs UMG 对比 viewer**（2026-11-28）：新增 `src/site.ts` + `cli.ts` 的 `site` 子命令。它把 `build/shots/{web,umg}_<slug>.png` 拷到 `docs/previews/<slug>/`，写 `docs/previews.json`（元数据取自 `build/<slug>.ir.json`：design / widget 数 / 是否组件页）与自包含的 `docs/index.html`。viewer 三种模式：**并排 / 滑块（clip-path，← → 微调）/ 差异（canvas 逐像素相减 ×4 放大）**，另有 1:1 缩放与深链接 `?page=<slug>&mode=…&split=…`；差异模式在浏览器里实时算每通道平均 |Δ| 与 >8 像素占比（`main-menu` 1.51 / 1.35%、`component-host` 6.71 / 5.24%、`controls-gallery` 6.79 / 7.03%，全分辨率无采样）。发布侧 `.github/workflows/pages.yml` 只做 `upload-pages-artifact` + `deploy-pages`，不构建任何东西。只发布成对存在的截图，旧页面目录会被清理。`test/site.test.ts` 6 用例（`bun test` 28 pass）。
+
+当前最佳产物：`build/shots/{web,umg}_component-host.png`（子 WBP 四放置）与 `build/shots/{web,umg}_controls-gallery.png`（21 标签一页比对），以及叠图 `build/shots/compare_*.png`。站点入口 `docs/index.html`。
 
 ---
 
@@ -122,7 +125,7 @@ bun test; bun x tsc --noEmit
 
 **待用户拍板**
 
-- `verify` 是否要量化差异（输出 `metrics.json`：bbox 偏差 / SSIM / ΔE），还是保持"两边出图 + 人看"。当前粗量（2× 采样、每通道绝对差阈值 >8）：`main-menu` 平均 1.53/255、1.4% 像素；`component-host` 6.56 / 5.1%；`controls-gallery` 6.89 / 7.1%（diff 全集中在文字抗锯齿与 checkbox/slider/spinbox 皮肤）。
+- `verify` 是否要量化差异：**已定，不落 `metrics.json`**——`docs/` 站点在差异模式下每次打开都按全分辨率重算（每通道平均 |Δ| + >8 像素占比），避免又一个会过期的数字文件。当前值：`main-menu` 1.51/255、1.35%；`component-host` 6.71、5.24%；`controls-gallery` 6.79、7.03%（残差集中在文字抗锯齿与 checkbox/slider/spinbox 引擎皮肤）。
 - 纹理压缩策略：现在 uncompressed BGRA8 + `TC_EditorIcon`，包体偏大；是否换编辑器内重压或 DDC 路径。
 
 **已知未做**
