@@ -29,15 +29,18 @@ Host 工程是 Blueprint-only 空工程（`EngineAssociation "5.7"`），只为�
 
 ```
 Plugins/TSX2UMG/Source/TSX2UMG/
-  Private/TSX2UMGCommandlet.cpp   入口：-run=TSX2UMG
+  Private/TSX2UMGModule.cpp       模块注册（Editor-only）
+  Private/TSX2UMGCommandlet.cpp   入口：-run=TSX2UMG（读 IR、调度下面的处理链）
+  Private/TSX2UMGRunner.cpp       单次烘焙的编排：资产 → 控件树 → 保存
   Private/TSX2UMGImporter.cpp     纹理 / 字体导入（ImageWrapper 解码、UFontFace+UFont）
   Private/TSX2UMGBuilder.cpp      IR -> WidgetTree（slot、brush、text、font）
   Private/TSX2UMGCompat.cpp       跨版本包装（SetLayout / SetPadding / ApplyBoxAlign…）
   Private/TSX2UMGShot.cpp         通道 B：FWidgetRenderer automation test + PNG 读回
-  Private/TSX2UMGSubset.cpp       TSX 源解析（CSS 子集 -> IR 的结构映射）
 tools/tsx2umg/                    Bun workspace（作者侧全部工具）
   src/{load,jsx-runtime,page,check,preview,serve,unreal,shot-web,cli}.ts
+           load.ts 负责 TSX import + 类型检查，编译期白名单在 jsx-runtime.ts 的 JSX 类型里
   test/{ir,check,preview}.test.ts            12 个用例
+  test/fixtures/main-menu.ir.json            golden IR（CI 逐字节比对）
   examples/{main-menu,bgtest,redtest}.umg.tsx
 Host/Host.uproject               空宿主工程
 docs/                            设计文档 / 竞品调研 / 提取计划 / 本文件
